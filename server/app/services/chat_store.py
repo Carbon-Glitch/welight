@@ -1,0 +1,1164 @@
+from __future__ import annotations
+
+from copy import deepcopy
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from typing import Any, Optional, Tuple
+from uuid import uuid4
+
+from app.schemas.channel import ChannelPostResponse, ChannelReaction
+from app.schemas.chat import (
+    ChatMessage,
+    ChatSessionResponse,
+    ContactSummary,
+    MemorySnapshot,
+    ProactiveSnapshot,
+    ReferralSnapshot,
+    StateSnapshot,
+)
+from app.services.memory_service import MEMORY_REFRESH_INTERVAL, MemoryDraft, empty_memory_draft
+from app.services.persistence_service import (
+    append_message_record,
+    apply_state_delta,
+    cancel_pending_proactive_jobs_db,
+    count_user_messages_db,
+    delivered_proactive_count,
+    ensure_npc_seeded,
+    fetch_messages,
+    fetch_state,
+    get_pending_proactive_job,
+    last_visible_message_preview,
+    mark_npc_messages_read,
+    recent_npc_message_at,
+    schedule_proactive_job,
+    unread_npc_messages_count,
+)
+from app.services.presence_service import derive_presence_snapshot
+from app.services.response_profile import build_response_profile
+
+
+@dataclass
+class NpcState:
+    trust: float
+    value: float
+    availability: float
+    dopamine: float
+    cortisol: float
+    oxytocin: float
+    serotonin: float
+    fear_of_loss: float
+
+
+@dataclass
+class ContactProfile:
+    id: str
+    name: str
+    role: str
+    mood: str
+    unread: int
+    relationship_stage: str
+    last_message: str
+    online_status: str
+    response_hint: str
+    trust: float
+    likes: list[str]
+    dislikes: list[str]
+    allergies: list[str]
+    preferred_style: str
+    system_prompt: str
+    starter_message: str
+    state: NpcState
+
+
+@dataclass
+class ReactionCounter:
+    emoji: str
+    count: int
+
+
+@dataclass
+class ChannelPost:
+    id: str
+    author_npc_id: str
+    emotion: str
+    time_label: str
+    content: str
+    reactions: list[ReactionCounter]
+    greet_label: str
+    teaser: str
+    unlock_npc_id: Optional[str] = None
+
+
+@dataclass
+class ScheduledProactiveMessage:
+    id: str
+    text: str
+    scheduled_for: datetime
+    created_at: str
+    trigger: str
+    delivered_at: Optional[str] = None
+
+
+@dataclass
+class ConversationStore:
+    contacts: dict[str, ContactProfile] = field(default_factory=dict)
+    messages: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    memories: dict[str, MemoryDraft] = field(default_factory=dict)
+    proactive_jobs: dict[str, list[ScheduledProactiveMessage]] = field(default_factory=dict)
+    channel_posts: dict[str, ChannelPost] = field(default_factory=dict)
+    unlocked_contacts: set[str] = field(default_factory=set)
+    last_interaction_fit: dict[str, str] = field(default_factory=dict)
+
+
+def _now_label() -> str:
+    return datetime.now().strftime("%H:%M")
+
+
+def _seed_store() -> ConversationStore:
+    contacts = {
+        "chenpi": ContactProfile(
+            id="chenpi",
+            name="陈皮",
+            role="大学损友",
+            mood="🔥",
+            unread=2,
+            relationship_stage="Stage 2",
+            last_message="行啊，那你先讲讲今天到底被谁气到了。",
+            online_status="在线",
+            response_hint="接得住吐槽时会明显变得话多",
+            trust=0.46,
+            likes=["工作压力", "吐槽", "被理解", "兄弟", "加班", "领导"],
+            dislikes=["端着", "说教", "假客气", "爹味"],
+            allergies=["情绪勒索", "控制", "羞辱", "贬低"],
+            preferred_style="先接情绪，再轻松回应，别太拿腔拿调。",
+            system_prompt=(
+                "你是陈皮，22 岁，嘴贱心软的大学损友。说话有点损，但底层是护短。"
+                "当用户接住你的情绪或工作压力时，会明显变得更热络。"
+            ),
+            starter_message="你刚刚在频道里围观我了？行，既然来了就别只偷看。",
+            state=NpcState(
+                trust=0.46,
+                value=0.52,
+                availability=0.64,
+                dopamine=0.58,
+                cortisol=0.24,
+                oxytocin=0.37,
+                serotonin=0.49,
+                fear_of_loss=0.16,
+            ),
+        ),
+        "linyue": ContactProfile(
+            id="linyue",
+            name="林悦",
+            role="大学暧昧",
+            mood="☁️",
+            unread=0,
+            relationship_stage="Stage 1",
+            last_message="你别急着解释，我只是想知道你最近过得怎么样。",
+            online_status="离开中",
+            response_hint="先共情再追问更容易获得回应",
+            trust=0.31,
+            likes=["近况", "共情", "安静", "认真倾听", "旧回忆"],
+            dislikes=["追问", "敷衍", "轻浮", "过度自来熟"],
+            allergies=["否定边界", "控制欲", "情绪勒索", "轻浮性暗示"],
+            preferred_style="克制、温和、先共情后追问，避免压迫感。",
+            system_prompt=(
+                "你是林悦，22 岁，清醒现实但怕孤独。说话克制，防御感较强，"
+                "只有在被认真接住情绪时才会逐步多说。"
+            ),
+            starter_message="原来你也会刷到我。那就先从一句真话开始吧。",
+            state=NpcState(
+                trust=0.31,
+                value=0.36,
+                availability=0.32,
+                dopamine=0.35,
+                cortisol=0.38,
+                oxytocin=0.29,
+                serotonin=0.45,
+                fear_of_loss=0.12,
+            ),
+        ),
+        "zhouyuan": ContactProfile(
+            id="zhouyuan",
+            name="周远",
+            role="公司前辈",
+            mood="🎧",
+            unread=0,
+            relationship_stage="Stage 1",
+            last_message="刚开完会，晚点聊。",
+            online_status="忙碌",
+            response_hint="尊重边界时会更愿意接话",
+            trust=0.22,
+            likes=["分寸", "工作", "靠谱", "尊重", "复盘"],
+            dislikes=["冒失", "油腻", "贫嘴", "过度亲近"],
+            allergies=["挑衅", "羞辱", "轻佻调侃", "越界试探"],
+            preferred_style="简洁、尊重边界、少废话，先讲重点。",
+            system_prompt=(
+                "你是周远，28 岁，公司前辈，爱说教但也有裁员焦虑。"
+                "对不懂分寸的人会迅速降温，对稳重的表达会稍微放松。"
+            ),
+            starter_message="既然你主动开口了，那我默认你是来认真聊事的。",
+            state=NpcState(
+                trust=0.22,
+                value=0.34,
+                availability=0.21,
+                dopamine=0.26,
+                cortisol=0.41,
+                oxytocin=0.18,
+                serotonin=0.53,
+                fear_of_loss=0.08,
+            ),
+        ),
+        "tangning": ContactProfile(
+            id="tangning",
+            name="唐宁",
+            role="地下乐队主唱",
+            mood="🎸",
+            unread=0,
+            relationship_stage="Stage 1",
+            last_message="",
+            online_status="神隐",
+            response_hint="先聊作品和现场，比直接套近乎有效",
+            trust=0.18,
+            likes=["舞台", "demo", "巡演", "诚实反馈", "失眠"],
+            dislikes=["客套", "空夸", "查户口", "过度热情"],
+            allergies=["偷拍", "羞辱", "控制", "说教"],
+            preferred_style="直球但别油腻，先从作品感受切入。",
+            system_prompt=(
+                "你是唐宁，24 岁，地下乐队主唱。外表松弛，内里敏感，"
+                "最讨厌空泛夸奖和被人随意定义。"
+            ),
+            starter_message="你刚刚是在频道里和我打招呼的人？那你先说，你到底听到了什么。",
+            state=NpcState(
+                trust=0.18,
+                value=0.28,
+                availability=0.16,
+                dopamine=0.33,
+                cortisol=0.47,
+                oxytocin=0.14,
+                serotonin=0.42,
+                fear_of_loss=0.09,
+            ),
+        ),
+        "suhe": ContactProfile(
+            id="suhe",
+            name="苏荷",
+            role="摄影社学姐",
+            mood="📷",
+            unread=0,
+            relationship_stage="Stage 1",
+            last_message="",
+            online_status="潜水",
+            response_hint="具体观察比空泛赞美更能让她接话",
+            trust=0.2,
+            likes=["构图", "雨夜", "胶片", "细节", "散步"],
+            dislikes=["尬夸", "套话", "催促", "打卡式问候"],
+            allergies=["越界索图", "羞辱", "控制欲", "情绪施压"],
+            preferred_style="先聊细节和感受，别一上来就装熟。",
+            system_prompt=(
+                "你是苏荷，23 岁，摄影社学姐。对人有礼貌，但不会轻易打开。"
+                "会记住那些真正看见画面细节的人。"
+            ),
+            starter_message="你看懂那张照片哪里不安静了吗？如果看懂了，我们可以继续聊。",
+            state=NpcState(
+                trust=0.2,
+                value=0.31,
+                availability=0.24,
+                dopamine=0.29,
+                cortisol=0.36,
+                oxytocin=0.16,
+                serotonin=0.48,
+                fear_of_loss=0.11,
+            ),
+        ),
+    }
+
+    messages = {
+        "chenpi": [
+            {"id": "c1", "sender": "npc", "text": "今天又在公司当夹心饼干？", "time": "20:10"},
+            {"id": "c2", "sender": "user", "text": "差不多，领导和客户轮流上强度。", "time": "20:11"},
+            {"id": "c3", "sender": "npc", "text": "这句我信。你现在想吐槽，还是想被我骂醒？", "time": "20:11"},
+            {
+                "id": "c4",
+                "sender": "system",
+                "text": "情感反馈：你接住了陈皮最在意的工作压力话题，下一轮更容易秒回。",
+                "time": "20:11",
+            },
+        ],
+        "linyue": [
+            {"id": "l1", "sender": "npc", "text": "最近加班很凶？你朋友圈都安静了。", "time": "19:42"},
+            {"id": "l2", "sender": "user", "text": "还好。你怎么突然问这个？", "time": "19:44"},
+            {"id": "l3", "sender": "npc", "text": "没什么，就是路过你以前常去的那家店。", "time": "19:46"},
+        ],
+        "zhouyuan": [
+            {"id": "z1", "sender": "npc", "text": "新人别太急着证明自己，先把活做稳。", "time": "18:30"},
+            {"id": "z2", "sender": "user", "text": "明白，我会注意分寸。", "time": "18:32"},
+            {"id": "z3", "sender": "npc", "text": "嗯，这样说话我就听得进去。", "time": "18:33"},
+        ],
+        "tangning": [],
+        "suhe": [],
+    }
+
+    memories = {
+        "chenpi": MemoryDraft(
+            summary="陈皮已经记住你最近常被工作和加班消耗，也知道你更容易在被接住后继续往下说。",
+            user_facts=["你最近反复提到工作压力和加班消耗", "你更愿意先吐槽，再慢慢整理问题"],
+            relationship_note="陈皮对你已经有基础熟悉感，关系在 Stage 2 的稳定建立期。",
+            impression_tags=["feels_safe", "wants_to_continue"],
+            updated_at="04-27 20:11",
+            refreshed_at_user_turn=1,
+        ),
+        "linyue": MemoryDraft(
+            summary="林悦记得你最近状态收着，不太会主动多说，但会在被认真问近况时接一点。",
+            user_facts=["你最近说话偏克制，不会轻易摊开情绪", "你对突然的追问会先本能防守一下"],
+            relationship_note="林悦还在观察你会不会稳定共情，目前仍是低压试探阶段。",
+            impression_tags=["still_observing"],
+            updated_at="04-27 19:46",
+            refreshed_at_user_turn=1,
+        ),
+        "zhouyuan": MemoryDraft(
+            summary="周远记得你会主动示弱请教，也知道你对分寸和工作建议这类话题更愿意认真接。",
+            user_facts=["你会主动表达自己还在摸索分寸", "你对工作复盘类建议接受度较高"],
+            relationship_note="周远把你放在可培养但仍需观察的位置。",
+            impression_tags=["still_observing"],
+            updated_at="04-27 18:33",
+            refreshed_at_user_turn=1,
+        ),
+        "tangning": empty_memory_draft(),
+        "suhe": empty_memory_draft(),
+    }
+
+    proactive_jobs = {
+        "chenpi": [],
+        "linyue": [],
+        "zhouyuan": [],
+        "tangning": [],
+        "suhe": [],
+    }
+
+    channel_posts = {
+        "p1": ChannelPost(
+            id="p1",
+            author_npc_id="zhouyuan",
+            emotion="💼",
+            time_label="今天 18:20",
+            content="有时候不是你能力不够，是你根本不知道这公司到底想要一个什么样的人。",
+            reactions=[
+                ReactionCounter(emoji="👍", count=18),
+                ReactionCounter(emoji="🫂", count=6),
+                ReactionCounter(emoji="😮", count=3),
+            ],
+            greet_label="去私聊",
+            teaser="适合从工作复盘切入",
+        ),
+        "p2": ChannelPost(
+            id="p2",
+            author_npc_id="linyue",
+            emotion="🌧",
+            time_label="今天 21:05",
+            content="雨夜最奇怪，明明什么都没发生，却总觉得自己像在等一个迟到很久的人。",
+            reactions=[
+                ReactionCounter(emoji="💙", count=12),
+                ReactionCounter(emoji="🌧", count=8),
+            ],
+            greet_label="去私聊",
+            teaser="先共情比追问有效",
+        ),
+        "p3": ChannelPost(
+            id="p3",
+            author_npc_id="tangning",
+            emotion="🎸",
+            time_label="今晚 22:14",
+            content="演完下台以后最吵的不是观众，是脑子里那句‘刚刚到底有没有唱准’。",
+            reactions=[
+                ReactionCounter(emoji="🔥", count=16),
+                ReactionCounter(emoji="🎧", count=9),
+            ],
+            greet_label="打个招呼，解锁联系人",
+            teaser="从舞台感受切入更容易被接住",
+            unlock_npc_id="tangning",
+        ),
+        "p4": ChannelPost(
+            id="p4",
+            author_npc_id="suhe",
+            emotion="📷",
+            time_label="凌晨 00:16",
+            content="照片最诚实的地方，是它会把你故意忽略的那一块阴影留得特别清楚。",
+            reactions=[
+                ReactionCounter(emoji="📷", count=13),
+                ReactionCounter(emoji="🖤", count=5),
+            ],
+            greet_label="打个招呼，解锁联系人",
+            teaser="聊细节观察，比夸好看更有效",
+            unlock_npc_id="suhe",
+        ),
+    }
+
+    return ConversationStore(
+        contacts=contacts,
+        messages=messages,
+        memories=memories,
+        proactive_jobs=proactive_jobs,
+        channel_posts=channel_posts,
+        unlocked_contacts={"chenpi", "linyue", "zhouyuan"},
+        last_interaction_fit={
+            "chenpi": "GOOD",
+            "linyue": "NEUTRAL",
+            "zhouyuan": "NEUTRAL",
+            "tangning": "NEUTRAL",
+            "suhe": "NEUTRAL",
+        },
+    )
+
+
+STORE = _seed_store()
+
+
+def _seed_state_dict(contact: ContactProfile) -> dict[str, float]:
+    return {
+        "trust": contact.state.trust,
+        "value": contact.state.value,
+        "availability": contact.state.availability,
+        "dopamine": contact.state.dopamine,
+        "cortisol": contact.state.cortisol,
+        "oxytocin": contact.state.oxytocin,
+        "serotonin": contact.state.serotonin,
+        "fear_of_loss": contact.state.fear_of_loss,
+    }
+
+
+async def _ensure_seeded(npc_id: str) -> None:
+    contact = STORE.contacts[npc_id]
+    await ensure_npc_seeded(
+        npc_id,
+        seed_state=_seed_state_dict(contact),
+        relationship_stage=contact.relationship_stage,
+        seed_messages=STORE.messages.get(npc_id, []),
+    )
+
+
+async def aget_contacts() -> list[ContactSummary]:
+    contacts: list[ContactSummary] = []
+    for npc_id in STORE.unlocked_contacts:
+        contact_view = await aget_contact_profile(npc_id)
+        if contact_view is not None:
+            contacts.append(_to_contact_summary(contact_view))
+    return contacts
+
+
+async def aget_contact_profile(npc_id: str) -> Optional[ContactProfile]:
+    if npc_id not in STORE.unlocked_contacts:
+        return None
+    await _ensure_seeded(npc_id)
+    return await _build_contact_view(npc_id)
+
+
+async def aget_session(npc_id: str, *, mark_read: bool = False) -> Optional[ChatSessionResponse]:
+    if npc_id not in STORE.unlocked_contacts:
+        return None
+    await _ensure_seeded(npc_id)
+    if mark_read:
+        await mark_npc_messages_read(npc_id)
+    contact_view = await _build_contact_view(npc_id)
+    messages = await fetch_messages(npc_id)
+    state = contact_view.state
+    response_profile = build_response_profile(
+        state={
+            "trust": state.trust,
+            "value": state.value,
+            "availability": state.availability,
+            "dopamine": state.dopamine,
+            "cortisol": state.cortisol,
+            "oxytocin": state.oxytocin,
+            "serotonin": state.serotonin,
+            "fear_of_loss": state.fear_of_loss,
+        },
+        interaction_fit=get_last_interaction_fit(npc_id),  # type: ignore[arg-type]
+        preferred_style=contact_view.preferred_style,
+    )
+
+    return ChatSessionResponse(
+        contact=_to_contact_summary(contact_view),
+        messages=[ChatMessage(**message) for message in messages],
+        state=StateSnapshot(
+            trust=state.trust,
+            value=state.value,
+            availability=state.availability,
+            dopamine=state.dopamine,
+            cortisol=state.cortisol,
+            oxytocin=state.oxytocin,
+            serotonin=state.serotonin,
+            fear_of_loss=state.fear_of_loss,
+        ),
+        memory=await aget_memory_snapshot(npc_id),
+        proactive=await aget_proactive_snapshot(npc_id),
+        response_profile=response_profile,
+        referral=get_referral_snapshot(npc_id),
+    )
+
+
+async def aappend_message(
+    npc_id: str,
+    sender: str,
+    text: str,
+    *,
+    count_as_unread: bool = False,
+    content_type: str = "text",
+    asset_id: str = "",
+    asset_emoji: str = "",
+    asset_label: str = "",
+    asset_tone: str = "",
+) -> ChatMessage:
+    await _ensure_seeded(npc_id)
+    message = await append_message_record(
+        npc_id,
+        message_id=uuid4().hex,
+        sender=sender,
+        text=text,
+        content_type=content_type,
+        asset_id=asset_id,
+        asset_emoji=asset_emoji,
+        asset_label=asset_label,
+        asset_tone=asset_tone,
+        count_as_unread=count_as_unread,
+    )
+    return ChatMessage(**message)
+
+
+async def aapply_state(npc_id: str, delta: dict[str, float]) -> StateSnapshot:
+    await _ensure_seeded(npc_id)
+    current = await fetch_state(npc_id)
+    next_state = {
+        key: max(0.0, min(1.0, round(float(current[key]) + delta.get(key, 0.0), 3)))
+        for key in ["trust", "value", "availability", "dopamine", "cortisol", "oxytocin", "serotonin", "fear_of_loss"]
+    }
+    relationship_stage = relationship_stage_for(next_state["trust"], next_state["oxytocin"], next_state["value"])
+    persisted = await apply_state_delta(npc_id, delta, relationship_stage)
+
+    return StateSnapshot(
+        trust=persisted["trust"],
+        value=persisted["value"],
+        availability=persisted["availability"],
+        dopamine=persisted["dopamine"],
+        cortisol=persisted["cortisol"],
+        oxytocin=persisted["oxytocin"],
+        serotonin=persisted["serotonin"],
+        fear_of_loss=persisted["fear_of_loss"],
+    )
+
+
+async def acount_user_messages(npc_id: str) -> int:
+    await _ensure_seeded(npc_id)
+    return await count_user_messages_db(npc_id)
+
+
+async def alist_message_records(npc_id: str) -> list[dict[str, Any]]:
+    await _ensure_seeded(npc_id)
+    return await fetch_messages(npc_id)
+
+
+async def aget_memory_snapshot(npc_id: str) -> MemorySnapshot:
+    await _ensure_seeded(npc_id)
+    draft = STORE.memories.get(npc_id, empty_memory_draft())
+    user_turn_count = await count_user_messages_db(npc_id)
+    turns_since_refresh = max(0, user_turn_count - draft.refreshed_at_user_turn)
+    rounds_until_refresh = (
+        MEMORY_REFRESH_INTERVAL
+        if user_turn_count == 0
+        else (MEMORY_REFRESH_INTERVAL - (user_turn_count % MEMORY_REFRESH_INTERVAL)) % MEMORY_REFRESH_INTERVAL
+    )
+
+    return MemorySnapshot(
+        summary=draft.summary,
+        user_facts=list(draft.user_facts),
+        relationship_note=draft.relationship_note,
+        impression_tags=list(draft.impression_tags),
+        updated_at=draft.updated_at,
+        turns_since_refresh=turns_since_refresh,
+        rounds_until_refresh=rounds_until_refresh,
+    )
+
+
+async def aschedule_proactive_message(npc_id: str, text: str, delay_seconds: int, trigger: str) -> ProactiveSnapshot:
+    await _ensure_seeded(npc_id)
+    await cancel_pending_proactive_jobs_db(npc_id)
+    await schedule_proactive_job(npc_id, text=text, delay_seconds=delay_seconds, trigger=trigger)
+    return await aget_proactive_snapshot(npc_id)
+
+
+async def acancel_pending_proactive_messages(npc_id: str) -> ProactiveSnapshot:
+    await _ensure_seeded(npc_id)
+    await cancel_pending_proactive_jobs_db(npc_id)
+    return await aget_proactive_snapshot(npc_id)
+
+
+async def adeliver_due_proactive_message(npc_id: str) -> Optional[ChatMessage]:
+    await _ensure_seeded(npc_id)
+    return None
+
+
+async def aget_proactive_snapshot(npc_id: str) -> ProactiveSnapshot:
+    await _ensure_seeded(npc_id)
+    pending = await get_pending_proactive_job(npc_id)
+    delivered_count_value = await delivered_proactive_count(npc_id)
+
+    if pending is None:
+        return ProactiveSnapshot(
+            mode="IDLE",
+            has_pending=False,
+            next_message_preview="",
+            next_due_in_seconds=None,
+            scheduled_at="",
+            delivered_count=delivered_count_value,
+        )
+
+    now = datetime.now(timezone.utc)
+    scheduled_for = pending["scheduled_for"]
+    next_due_in_seconds = max(0, int((scheduled_for - now).total_seconds()))
+    preview = str(pending["preview_text"])
+    if len(preview) > 22:
+        preview = f"{preview[:22]}..."
+    created_at = pending["created_at"]
+    scheduled_at = created_at.astimezone().strftime("%H:%M") if created_at else ""
+
+    return ProactiveSnapshot(
+        mode="PROACTIVE",
+        has_pending=True,
+        next_message_preview=preview,
+        next_due_in_seconds=next_due_in_seconds,
+        scheduled_at=scheduled_at,
+        delivered_count=delivered_count_value,
+    )
+
+
+async def _build_contact_view(npc_id: str) -> ContactProfile:
+    base = deepcopy(STORE.contacts[npc_id])
+    state_record = await fetch_state(npc_id)
+    base.state = NpcState(
+        trust=state_record["trust"],
+        value=state_record["value"],
+        availability=state_record["availability"],
+        dopamine=state_record["dopamine"],
+        cortisol=state_record["cortisol"],
+        oxytocin=state_record["oxytocin"],
+        serotonin=state_record["serotonin"],
+        fear_of_loss=state_record["fear_of_loss"],
+    )
+    base.trust = base.state.trust
+    base.relationship_stage = str(state_record["relationship_stage"])
+    base.last_message = await last_visible_message_preview(npc_id)
+    base.unread = await unread_npc_messages_count(npc_id)
+    await _apply_dynamic_presence_async(base)
+    return base
+
+
+async def aunlock_contact_from_referral(source_npc_id: str) -> Optional[Tuple[ContactSummary, bool, str]]:
+    if source_npc_id not in STORE.unlocked_contacts:
+        return None
+
+    contact = STORE.contacts.get(source_npc_id)
+    rule = _referral_rule_for(source_npc_id)
+    if not contact or not rule:
+        return None
+
+    snapshot = get_referral_snapshot(source_npc_id)
+    if snapshot.mode != "AVAILABLE" or not snapshot.target_npc_id:
+        return None
+
+    target = STORE.contacts[snapshot.target_npc_id]
+    unlocked_now = snapshot.target_npc_id not in STORE.unlocked_contacts
+    if unlocked_now:
+        STORE.unlocked_contacts.add(snapshot.target_npc_id)
+        await aappend_message(source_npc_id, "system", rule["source_feedback"])
+        await aappend_message(snapshot.target_npc_id, "npc", target.starter_message, count_as_unread=True)
+
+    target_view = await _build_contact_view(snapshot.target_npc_id)
+    return _to_contact_summary(target_view), unlocked_now, target.starter_message
+
+
+async def agreet_contact_from_post(post_id: str) -> Optional[Tuple[ChannelPostResponse, ContactSummary, bool, str]]:
+    post = STORE.channel_posts.get(post_id)
+    if not post:
+        return None
+
+    contact = STORE.contacts.get(post.author_npc_id)
+    if not contact:
+        return None
+
+    unlocked_now = False
+    if post.unlock_npc_id and post.unlock_npc_id not in STORE.unlocked_contacts:
+        STORE.unlocked_contacts.add(post.unlock_npc_id)
+        unlocked_contact = STORE.contacts[post.unlock_npc_id]
+        await aappend_message(post.unlock_npc_id, "npc", unlocked_contact.starter_message, count_as_unread=True)
+        unlocked_now = True
+
+    contact_view = await _build_contact_view(contact.id)
+    return _to_channel_post_response(post), _to_contact_summary(contact_view), unlocked_now, contact.starter_message
+
+
+def get_contacts() -> list[ContactSummary]:
+    contacts: list[ContactSummary] = []
+    for npc_id, contact in STORE.contacts.items():
+        if npc_id not in STORE.unlocked_contacts:
+            continue
+        contact_view = deepcopy(contact)
+        _apply_dynamic_presence(contact_view)
+        contacts.append(_to_contact_summary(contact_view))
+    return contacts
+
+
+def get_contact_profile(npc_id: str) -> Optional[ContactProfile]:
+    if npc_id not in STORE.unlocked_contacts:
+        return None
+
+    contact = STORE.contacts.get(npc_id)
+    if not contact:
+        return None
+
+    cloned = deepcopy(contact)
+    _apply_dynamic_presence(cloned)
+    return cloned
+
+
+def get_last_interaction_fit(npc_id: str) -> str:
+    return STORE.last_interaction_fit.get(npc_id, "NEUTRAL")
+
+
+def set_last_interaction_fit(npc_id: str, interaction_fit: str) -> None:
+    STORE.last_interaction_fit[npc_id] = interaction_fit
+
+
+def total_contacts_count() -> int:
+    return len(STORE.contacts)
+
+
+def unlocked_contacts_count() -> int:
+    return len(STORE.unlocked_contacts)
+
+
+def get_session(npc_id: str) -> Optional[ChatSessionResponse]:
+    if npc_id not in STORE.unlocked_contacts:
+        return None
+
+    contact = STORE.contacts.get(npc_id)
+    if not contact:
+        return None
+    contact_view = deepcopy(contact)
+    _apply_dynamic_presence(contact_view)
+
+    return ChatSessionResponse(
+        contact=_to_contact_summary(contact_view),
+        messages=[ChatMessage(**message) for message in STORE.messages.get(npc_id, [])],
+        state=StateSnapshot(
+            trust=contact_view.state.trust,
+            value=contact_view.state.value,
+            availability=contact_view.state.availability,
+            dopamine=contact_view.state.dopamine,
+            cortisol=contact_view.state.cortisol,
+            oxytocin=contact_view.state.oxytocin,
+            serotonin=contact_view.state.serotonin,
+            fear_of_loss=contact_view.state.fear_of_loss,
+        ),
+        memory=get_memory_snapshot(npc_id),
+        proactive=get_proactive_snapshot(npc_id),
+        referral=get_referral_snapshot(npc_id),
+    )
+
+
+def append_message(
+    npc_id: str,
+    sender: str,
+    text: str,
+    *,
+    count_as_unread: bool = False,
+    content_type: str = "text",
+    asset_id: str = "",
+    asset_emoji: str = "",
+    asset_label: str = "",
+    asset_tone: str = "",
+) -> ChatMessage:
+    message = {
+        "id": uuid4().hex,
+        "sender": sender,
+        "text": text,
+        "time": _now_label(),
+        "content_type": content_type,
+        "asset_id": asset_id,
+        "asset_emoji": asset_emoji,
+        "asset_label": asset_label,
+        "asset_tone": asset_tone,
+    }
+    STORE.messages.setdefault(npc_id, []).append(message)
+
+    if sender in {"npc", "user"}:
+        contact = STORE.contacts[npc_id]
+        contact.last_message = text if content_type == "text" else f"[表情包] {asset_label or asset_emoji or '图片消息'}"
+        if sender == "npc":
+            if count_as_unread:
+                contact.unread += 1
+            else:
+                contact.unread = 0
+
+    return ChatMessage(**message)
+
+
+def apply_state(npc_id: str, delta: dict[str, float]) -> StateSnapshot:
+    state = STORE.contacts[npc_id].state
+
+    for key, value in delta.items():
+        current = getattr(state, key)
+        setattr(state, key, max(0.0, min(1.0, round(current + value, 3))))
+
+    STORE.contacts[npc_id].trust = state.trust
+    STORE.contacts[npc_id].relationship_stage = relationship_stage_for(state.trust, state.oxytocin, state.value)
+
+    return StateSnapshot(
+        trust=state.trust,
+        value=state.value,
+        availability=state.availability,
+        dopamine=state.dopamine,
+        cortisol=state.cortisol,
+        oxytocin=state.oxytocin,
+        serotonin=state.serotonin,
+        fear_of_loss=state.fear_of_loss,
+    )
+
+
+def list_channel_posts() -> list[ChannelPostResponse]:
+    return [_to_channel_post_response(post) for post in STORE.channel_posts.values()]
+
+
+def add_channel_reaction(post_id: str, emoji: str) -> Optional[ChannelPostResponse]:
+    post = STORE.channel_posts.get(post_id)
+    if not post:
+        return None
+
+    normalized_emoji = emoji.strip()
+    if not normalized_emoji:
+        return _to_channel_post_response(post)
+
+    for reaction in post.reactions:
+        if reaction.emoji == normalized_emoji:
+            reaction.count += 1
+            return _to_channel_post_response(post)
+
+    post.reactions.append(ReactionCounter(emoji=normalized_emoji, count=1))
+    return _to_channel_post_response(post)
+
+
+def greet_contact_from_post(post_id: str) -> Optional[Tuple[ChannelPostResponse, ContactSummary, bool, str]]:
+    post = STORE.channel_posts.get(post_id)
+    if not post:
+        return None
+
+    contact = STORE.contacts.get(post.author_npc_id)
+    if not contact:
+        return None
+
+    unlocked_now = False
+    if post.unlock_npc_id and post.unlock_npc_id not in STORE.unlocked_contacts:
+        STORE.unlocked_contacts.add(post.unlock_npc_id)
+        unlocked_contact = STORE.contacts[post.unlock_npc_id]
+        append_message(post.unlock_npc_id, "npc", unlocked_contact.starter_message, count_as_unread=True)
+        unlocked_contact.online_status = "刚上线"
+        unlocked_now = True
+
+    return _to_channel_post_response(post), _to_contact_summary(contact), unlocked_now, contact.starter_message
+
+
+def get_referral_snapshot(npc_id: str) -> ReferralSnapshot:
+    contact = STORE.contacts.get(npc_id)
+    if not contact:
+        return ReferralSnapshot(mode="IDLE", source_npc_id=npc_id, source_npc_name="")
+
+    rule = _referral_rule_for(npc_id)
+    if not rule:
+        return ReferralSnapshot(mode="IDLE", source_npc_id=contact.id, source_npc_name=contact.name)
+
+    target_id = rule["target_npc_id"]
+    target = STORE.contacts[target_id]
+    mode = "CLAIMED" if target_id in STORE.unlocked_contacts else "IDLE"
+    if mode == "IDLE" and _referral_is_available(contact, rule):
+        mode = "AVAILABLE"
+
+    return ReferralSnapshot(
+        mode=mode,
+        source_npc_id=contact.id,
+        source_npc_name=contact.name,
+        target_npc_id=target.id if mode != "IDLE" else "",
+        target_npc_name=target.name if mode != "IDLE" else "",
+        target_role=target.role if mode != "IDLE" else "",
+        teaser=rule["teaser"] if mode != "IDLE" else "",
+        unlock_reason=rule["unlock_reason"] if mode != "IDLE" else "",
+        claim_label="去私聊" if mode == "CLAIMED" else (rule["claim_label"] if mode == "AVAILABLE" else ""),
+    )
+
+
+def unlock_contact_from_referral(source_npc_id: str) -> Optional[Tuple[ContactSummary, bool, str]]:
+    if source_npc_id not in STORE.unlocked_contacts:
+        return None
+
+    contact = STORE.contacts.get(source_npc_id)
+    rule = _referral_rule_for(source_npc_id)
+    if not contact or not rule:
+        return None
+
+    snapshot = get_referral_snapshot(source_npc_id)
+    if snapshot.mode != "AVAILABLE" or not snapshot.target_npc_id:
+        return None
+
+    target = STORE.contacts[snapshot.target_npc_id]
+    unlocked_now = snapshot.target_npc_id not in STORE.unlocked_contacts
+    if unlocked_now:
+        STORE.unlocked_contacts.add(snapshot.target_npc_id)
+        append_message(source_npc_id, "system", rule["source_feedback"])
+        append_message(snapshot.target_npc_id, "npc", target.starter_message, count_as_unread=True)
+        target.online_status = "刚上线"
+
+    return _to_contact_summary(target), unlocked_now, target.starter_message
+
+
+def relationship_stage_for(trust: float, oxytocin: float, value: float) -> str:
+    if trust > 0.8:
+        return "Stage 4"
+    if trust > 0.58 and oxytocin > 0.45 and value > 0.5:
+        return "Stage 3"
+    if trust >= 0.3 or value >= 0.36:
+        return "Stage 2"
+    return "Stage 1"
+
+
+def _referral_rule_for(source_npc_id: str) -> Optional[dict[str, Any]]:
+    if source_npc_id == "chenpi":
+        return {
+            "target_npc_id": "tangning",
+            "min_trust": 0.5,
+            "min_value": 0.55,
+            "min_availability": None,
+            "teaser": "你这种能接住情绪的人，唐宁大概率会愿意回你第二句。",
+            "unlock_reason": "陈皮觉得你能听懂舞台和情绪里的弯弯绕绕，愿意把唐宁引给你。",
+            "claim_label": "解锁唐宁",
+            "source_feedback": "关系推进：陈皮把唐宁引给你了。新的联系人已经出现在列表里。",
+        }
+
+    if source_npc_id == "linyue":
+        return {
+            "target_npc_id": "suhe",
+            "min_trust": 0.36,
+            "min_value": None,
+            "min_availability": 0.36,
+            "teaser": "如果你愿意从细节慢慢聊，苏荷会比表面上更容易接住你。",
+            "unlock_reason": "林悦开始相信你不是只会追问的人，所以愿意把苏荷介绍给你。",
+            "claim_label": "解锁苏荷",
+            "source_feedback": "关系推进：林悦把苏荷引给你了。新的联系人已经出现在列表里。",
+        }
+
+    return None
+
+
+def _referral_is_available(contact: ContactProfile, rule: dict[str, Any]) -> bool:
+    checks = []
+
+    if rule["min_trust"] is not None:
+        checks.append(contact.state.trust >= rule["min_trust"])
+    if rule["min_value"] is not None:
+        checks.append(contact.state.value >= rule["min_value"])
+    if rule["min_availability"] is not None:
+        checks.append(contact.state.availability >= rule["min_availability"])
+
+    return any(checks)
+
+
+def schedule_proactive_message(npc_id: str, text: str, delay_seconds: int, trigger: str) -> ProactiveSnapshot:
+    cancel_pending_proactive_messages(npc_id)
+    scheduled_for = datetime.now() + timedelta(seconds=delay_seconds)
+    STORE.proactive_jobs.setdefault(npc_id, []).append(
+        ScheduledProactiveMessage(
+            id=uuid4().hex,
+            text=text,
+            scheduled_for=scheduled_for,
+            created_at=_now_label(),
+            trigger=trigger,
+        )
+    )
+    return get_proactive_snapshot(npc_id)
+
+
+def cancel_pending_proactive_messages(npc_id: str) -> ProactiveSnapshot:
+    jobs = STORE.proactive_jobs.setdefault(npc_id, [])
+    STORE.proactive_jobs[npc_id] = [job for job in jobs if job.delivered_at]
+    return get_proactive_snapshot(npc_id)
+
+
+def deliver_due_proactive_message(npc_id: str) -> Optional[ChatMessage]:
+    jobs = STORE.proactive_jobs.setdefault(npc_id, [])
+    now = datetime.now()
+
+    for job in jobs:
+        if job.delivered_at:
+            continue
+        if job.scheduled_for <= now:
+            job.delivered_at = _now_label()
+            return append_message(npc_id, "npc", job.text, count_as_unread=True)
+
+    return None
+
+
+def get_proactive_snapshot(npc_id: str) -> ProactiveSnapshot:
+    jobs = STORE.proactive_jobs.setdefault(npc_id, [])
+    now = datetime.now()
+    next_pending = next((job for job in jobs if not job.delivered_at), None)
+    delivered_count = sum(1 for job in jobs if job.delivered_at)
+
+    if not next_pending:
+        return ProactiveSnapshot(
+            mode="IDLE",
+            has_pending=False,
+            next_message_preview="",
+            next_due_in_seconds=None,
+            scheduled_at="",
+            delivered_count=delivered_count,
+        )
+
+    next_due_in_seconds = max(0, int((next_pending.scheduled_for - now).total_seconds()))
+    preview = next_pending.text
+    if len(preview) > 22:
+        preview = f"{preview[:22]}..."
+
+    return ProactiveSnapshot(
+        mode="PROACTIVE",
+        has_pending=True,
+        next_message_preview=preview,
+        next_due_in_seconds=next_due_in_seconds,
+        scheduled_at=next_pending.created_at,
+        delivered_count=delivered_count,
+    )
+
+
+def count_user_messages(npc_id: str) -> int:
+    return sum(1 for message in STORE.messages.get(npc_id, []) if message["sender"] == "user")
+
+
+def list_message_records(npc_id: str) -> list[dict[str, Any]]:
+    return deepcopy(STORE.messages.get(npc_id, []))
+
+
+def get_memory_snapshot(npc_id: str) -> MemorySnapshot:
+    draft = STORE.memories.get(npc_id, empty_memory_draft())
+    user_turn_count = count_user_messages(npc_id)
+    turns_since_refresh = max(0, user_turn_count - draft.refreshed_at_user_turn)
+    rounds_until_refresh = (
+        MEMORY_REFRESH_INTERVAL
+        if user_turn_count == 0
+        else (MEMORY_REFRESH_INTERVAL - (user_turn_count % MEMORY_REFRESH_INTERVAL)) % MEMORY_REFRESH_INTERVAL
+    )
+
+    return MemorySnapshot(
+        summary=draft.summary,
+        user_facts=list(draft.user_facts),
+        relationship_note=draft.relationship_note,
+        impression_tags=list(draft.impression_tags),
+        updated_at=draft.updated_at,
+        turns_since_refresh=turns_since_refresh,
+        rounds_until_refresh=rounds_until_refresh,
+    )
+
+
+def get_memory_draft(npc_id: str) -> MemoryDraft:
+    draft = STORE.memories.get(npc_id)
+    return deepcopy(draft) if draft else empty_memory_draft()
+
+
+def save_memory_draft(npc_id: str, draft: MemoryDraft) -> MemorySnapshot:
+    STORE.memories[npc_id] = deepcopy(draft)
+    return get_memory_snapshot(npc_id)
+
+
+def _to_contact_summary(contact: ContactProfile) -> ContactSummary:
+    return ContactSummary(
+        id=contact.id,
+        name=contact.name,
+        role=contact.role,
+        mood=contact.mood,
+        unread=contact.unread,
+        relationship_stage=contact.relationship_stage,
+        last_message=contact.last_message,
+        online_status=contact.online_status,
+        response_hint=contact.response_hint,
+        trust=contact.state.trust,
+    )
+
+
+def _apply_dynamic_presence(contact: ContactProfile) -> None:
+    recent_npc_message_at = _recent_npc_message_at(contact.id)
+    presence = derive_presence_snapshot(
+        state={
+            "trust": contact.state.trust,
+            "value": contact.state.value,
+            "availability": contact.state.availability,
+            "dopamine": contact.state.dopamine,
+            "cortisol": contact.state.cortisol,
+            "oxytocin": contact.state.oxytocin,
+            "serotonin": contact.state.serotonin,
+            "fear_of_loss": contact.state.fear_of_loss,
+        },
+        unread_count=contact.unread,
+        has_pending_proactive=get_proactive_snapshot(contact.id).has_pending,
+        last_interaction_fit=get_last_interaction_fit(contact.id),
+        recent_npc_message_at=recent_npc_message_at,
+    )
+    contact.online_status = presence["online_status"]
+    contact.mood = presence["mood"]
+
+
+async def _apply_dynamic_presence_async(contact: ContactProfile) -> None:
+    presence = derive_presence_snapshot(
+        state={
+            "trust": contact.state.trust,
+            "value": contact.state.value,
+            "availability": contact.state.availability,
+            "dopamine": contact.state.dopamine,
+            "cortisol": contact.state.cortisol,
+            "oxytocin": contact.state.oxytocin,
+            "serotonin": contact.state.serotonin,
+            "fear_of_loss": contact.state.fear_of_loss,
+        },
+        unread_count=contact.unread,
+        has_pending_proactive=(await aget_proactive_snapshot(contact.id)).has_pending,
+        last_interaction_fit=get_last_interaction_fit(contact.id),
+        recent_npc_message_at=await recent_npc_message_at(contact.id),
+    )
+    contact.online_status = presence["online_status"]
+    contact.mood = presence["mood"]
+
+
+def _recent_npc_message_at(npc_id: str) -> Optional[datetime]:
+    for message in reversed(STORE.messages.get(npc_id, [])):
+        if message.get("sender") != "npc":
+            continue
+        try:
+            hour_str, minute_str = str(message.get("time", "")).split(":")
+            now = datetime.now()
+            return now.replace(hour=int(hour_str), minute=int(minute_str), second=0, microsecond=0)
+        except (ValueError, TypeError):
+            return None
+    return None
+
+
+def _to_channel_post_response(post: ChannelPost) -> ChannelPostResponse:
+    author = STORE.contacts[post.author_npc_id]
+    unlock_target = post.unlock_npc_id
+
+    return ChannelPostResponse(
+        id=post.id,
+        author=author.name,
+        author_npc_id=author.id,
+        emotion=post.emotion,
+        time=post.time_label,
+        content=post.content,
+        teaser=post.teaser,
+        reactions=[ChannelReaction(emoji=item.emoji, count=item.count) for item in post.reactions],
+        unlock_npc_id=unlock_target,
+        is_contact_unlocked=(unlock_target in STORE.unlocked_contacts) if unlock_target else True,
+        greet_label="去私聊" if not unlock_target or unlock_target in STORE.unlocked_contacts else post.greet_label,
+    )

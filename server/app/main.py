@@ -1,0 +1,47 @@
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.api.router import api_router
+from app.core.config import get_settings
+from app.core.db import close_db, init_db
+from app.core.queue import close_queue, init_queue
+from app.core.redis_client import close_redis, init_redis
+
+settings = get_settings()
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    init_db()
+    init_redis()
+
+    try:
+        await init_queue()
+    except Exception:
+        if settings.infra_required:
+            raise
+    try:
+        yield
+    finally:
+        await close_queue()
+        await close_redis()
+        await close_db()
+
+app = FastAPI(
+    title=settings.app_name,
+    version="0.1.0",
+    description="Backend skeleton for the EgoSandbox Web MVP.",
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.allowed_web_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.include_router(api_router, prefix=settings.api_prefix)

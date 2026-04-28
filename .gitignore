@@ -1,0 +1,38 @@
+# OS / editor
+.DS_Store
+.vscode/
+
+# Environment files
+.env
+.env.*
+!.env.example
+server/.env
+server/.env.*
+!server/.env.example
+web/.env
+web/.env.*
+
+# Frontend
+node_modules/
+dist/
+web/node_modules/
+web/dist/
+
+# Python
+.venv
+__pycache__
+.pytest_cache
+.mypy_cache
+*.pyc
+*.pyo
+*.pyd
+*.egg-info/
+server/build/
+server/.venv/
+server/__pycache__/
+server/.pytest_cache/
+server/.mypy_cache/
+
+# Coverage / test artifacts
+coverage
+htmlcov/
