@@ -39,7 +39,9 @@ export type StreamedReplyHandlers = {
   onTyping?: (payload: { phase: "reading" | "thinking" | "typing" | "paused"; wait_ms: number }) => void;
   onReplyStart?: (payload: {
     interaction_fit: InteractionFit;
+    agent_state: "ENGAGED" | "OPEN" | "GUARDED" | "WITHDRAWN";
     response_mode: ResponseMode;
+    delivery_mode: "immediate" | "delayed" | "silent";
     reply_delay_ms: number;
     safety: SafetyAssessment;
     source: "grok" | "fallback";
@@ -227,7 +229,9 @@ export async function sendMessageStream(
         handlers.onReplyStart?.(
           parsed.data as {
             interaction_fit: InteractionFit;
+            agent_state: "ENGAGED" | "OPEN" | "GUARDED" | "WITHDRAWN";
             response_mode: ResponseMode;
+            delivery_mode: "immediate" | "delayed" | "silent";
             reply_delay_ms: number;
             safety: SafetyAssessment;
             source: "grok" | "fallback";

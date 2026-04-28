@@ -419,6 +419,7 @@ def _message_to_dict(message: ConversationMessage) -> dict[str, Any]:
         "sender": message.sender_type,
         "text": message.text,
         "time": created_at.astimezone().strftime("%H:%M"),
+        "created_at": created_at.isoformat(),
         "content_type": message.content_type,
         "asset_id": message.asset_id,
         "asset_emoji": str(metadata.get("asset_emoji", "")),

@@ -11,6 +11,8 @@ InteractionFit = Literal["GOOD", "NEUTRAL", "OFF", "TRIGGER"]
 SafetyStatus = Literal["clear", "soft_block", "block"]
 SafetyCategory = Literal["none", "self_harm", "financial", "meetup", "off_platform", "explicit", "minor"]
 ResponseMode = Literal["NORMAL", "COLD", "BURST", "IGNORE"]
+AgentState = Literal["ENGAGED", "OPEN", "GUARDED", "WITHDRAWN"]
+DeliveryMode = Literal["immediate", "delayed", "silent"]
 
 
 class ContactSummary(BaseModel):
@@ -31,6 +33,7 @@ class ChatMessage(BaseModel):
     sender: SenderType
     text: str = ""
     time: str
+    created_at: str = ""
     content_type: ContentType = "text"
     asset_id: str = ""
     asset_emoji: str = ""
@@ -69,7 +72,9 @@ class ProactiveSnapshot(BaseModel):
 
 
 class ResponseProfileSnapshot(BaseModel):
+    agent_state: AgentState
     mode: ResponseMode
+    delivery_mode: DeliveryMode
     reply_delay_ms: int = Field(ge=0)
     reply_style: str
     length_hint: Literal["short", "medium", "long"]

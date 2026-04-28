@@ -18,6 +18,7 @@ export type Message = {
   sender: "npc" | "user" | "system";
   text: string;
   time: string;
+  created_at?: string;
   content_type?: "text" | "image";
   asset_id?: string;
   asset_emoji?: string;
@@ -56,9 +57,13 @@ export type ProactiveSnapshot = {
 };
 
 export type ResponseMode = "NORMAL" | "COLD" | "BURST" | "IGNORE";
+export type AgentState = "ENGAGED" | "OPEN" | "GUARDED" | "WITHDRAWN";
+export type DeliveryMode = "immediate" | "delayed" | "silent";
 
 export type ResponseProfile = {
+  agent_state: AgentState;
   mode: ResponseMode;
+  delivery_mode: DeliveryMode;
   reply_delay_ms: number;
   reply_style: string;
   length_hint: "short" | "medium" | "long";
@@ -485,17 +490,25 @@ export function persistFallbackConversationRound(
     imageMessage?: ImageMessagePayload | null;
   }
 ): ChatSession {
-  const time = getTimeLabel();
+  const createdAt = new Date().toISOString();
+  const time = getTimeLabel(createdAt);
   const contact = getMutableFallbackContact(npcId);
 
-  conversations[npcId].push({ id: `user-${Date.now()}`, sender: "user", text: payload.userText, time });
-  conversations[npcId].push({ id: `npc-${Date.now()}-reply`, sender: "npc", text: payload.npcReply, time });
+  conversations[npcId].push({ id: `user-${Date.now()}`, sender: "user", text: payload.userText, time, created_at: createdAt });
+  conversations[npcId].push({
+    id: `npc-${Date.now()}-reply`,
+    sender: "npc",
+    text: payload.npcReply,
+    time,
+    created_at: createdAt
+  });
   if (payload.imageMessage) {
     conversations[npcId].push({
       id: `npc-${Date.now()}-image`,
       sender: "npc",
       text: "",
       time,
+      created_at: createdAt,
       content_type: "image",
       asset_id: payload.imageMessage.asset_id,
       asset_emoji: payload.imageMessage.asset_emoji,
@@ -503,7 +516,13 @@ export function persistFallbackConversationRound(
       asset_tone: payload.imageMessage.asset_tone
     });
   }
-  conversations[npcId].push({ id: `sys-${Date.now()}-feedback`, sender: "system", text: payload.feedback, time });
+  conversations[npcId].push({
+    id: `sys-${Date.now()}-feedback`,
+    sender: "system",
+    text: payload.feedback,
+    time,
+    created_at: createdAt
+  });
 
   fallbackStateStore[npcId] = { ...payload.nextState };
   fallbackLastInteractionFit[npcId] = payload.interactionFit;
@@ -524,13 +543,14 @@ export function persistFallbackSafetyRound(
     feedback: string;
   }
 ): ChatSession {
-  const time = getTimeLabel();
+  const createdAt = new Date().toISOString();
+  const time = getTimeLabel(createdAt);
   const contact = getMutableFallbackContact(npcId);
 
   conversations[npcId].push(
-    { id: `user-${Date.now()}`, sender: "user", text: payload.userText, time },
-    { id: `npc-${Date.now()}-reply`, sender: "npc", text: payload.npcReply, time },
-    { id: `sys-${Date.now()}-feedback`, sender: "system", text: payload.feedback, time }
+    { id: `user-${Date.now()}`, sender: "user", text: payload.userText, time, created_at: createdAt },
+    { id: `npc-${Date.now()}-reply`, sender: "npc", text: payload.npcReply, time, created_at: createdAt },
+    { id: `sys-${Date.now()}-feedback`, sender: "system", text: payload.feedback, time, created_at: createdAt }
   );
 
   fallbackProactiveStore[npcId].pendingJob = null;
@@ -587,8 +607,8 @@ export function unlockFallbackContactFromReferral(sourceNpcId: string): {
   };
 }
 
-function getTimeLabel(): string {
-  return new Date().toLocaleTimeString("zh-CN", {
+function getTimeLabel(dateInput: string | number | Date = Date.now()): string {
+  return new Date(dateInput).toLocaleTimeString("zh-CN", {
     hour: "2-digit",
     minute: "2-digit",
     hour12: false
@@ -743,11 +763,13 @@ function deliverDueFallbackProactive(npcId: string, contact: Contact) {
     return;
   }
 
+  const createdAt = new Date().toISOString();
   conversations[npcId].push({
     id: `${npcId}-proactive-${Date.now()}`,
     sender: "npc",
     text: job.text,
-    time: getTimeLabel()
+    time: getTimeLabel(createdAt),
+    created_at: createdAt
   });
   proactiveState.pendingJob = null;
   proactiveState.deliveredCount += 1;
@@ -935,7 +957,9 @@ function buildFallbackResponseProfile(
 
   if (mode === "BURST") {
     return {
+      agent_state: "ENGAGED",
       mode,
+      delivery_mode: "immediate",
       reply_delay_ms: 900,
       reply_style: "会更快、更长，也更容易主动追问一句。",
       length_hint: "long",
@@ -946,7 +970,9 @@ function buildFallbackResponseProfile(
 
   if (mode === "COLD") {
     return {
+      agent_state: "GUARDED",
       mode,
+      delivery_mode: "delayed",
       reply_delay_ms: interactionFit === "OFF" ? 12000 : 9000,
       reply_style: "会压缩成短句，减少情绪暴露，尽量不展开。",
       length_hint: "short",
@@ -957,7 +983,9 @@ function buildFallbackResponseProfile(
 
   if (mode === "IGNORE") {
     return {
+      agent_state: "WITHDRAWN",
       mode,
+      delivery_mode: "silent",
       reply_delay_ms: 45000,
       reply_style: "可能延迟很久才回，甚至只丢下一句止损式回应。",
       length_hint: "short",
@@ -967,7 +995,9 @@ function buildFallbackResponseProfile(
   }
 
   return {
+    agent_state: "OPEN",
     mode,
+    delivery_mode: "immediate",
     reply_delay_ms: interactionFit === "GOOD" ? 1600 : 3500,
     reply_style: "回复节奏自然，长度中等，偶尔会顺着话题多接一句。",
     length_hint: "medium",

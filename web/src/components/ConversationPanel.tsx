@@ -28,6 +28,8 @@ export function ConversationPanel({ isProfileOpen = false, onOpenProfile }: Conv
     npcText: string;
     isTyping: boolean;
     typingPhase: "reading" | "thinking" | "typing" | "paused";
+    time: string;
+    createdAt: string;
   } | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
   const [pendingUserMessages, setPendingUserMessages] = useState<PendingUserMessage[]>([]);
@@ -83,16 +85,21 @@ export function ConversationPanel({ isProfileOpen = false, onOpenProfile }: Conv
   const selfProfile = useMemo(() => getSelfProfile(), []);
   const renderedMessages = useMemo(() => {
     const pendingMessages: Message[] = pendingUserMessages.map(({ status: _status, ...message }) => message);
-    if (streamOverlay?.npcText) {
-      pendingMessages.push({
-        id: "stream-npc",
-        sender: "npc",
-        text: streamOverlay.npcText,
-        time: formatNowLabel()
-      });
-    }
+    const streamMessage = streamOverlay?.npcText
+      ? {
+          id: "stream-npc",
+          sender: "npc",
+          text: streamOverlay.npcText,
+          time: streamOverlay.time,
+          created_at: streamOverlay.createdAt
+        }
+      : null;
 
-    return pendingMessages.length > 0 ? [...session.messages, ...pendingMessages] : session.messages;
+    return sortMessagesChronologically([
+      ...session.messages,
+      ...pendingMessages,
+      ...(streamMessage ? [streamMessage] : [])
+    ]);
   }, [pendingUserMessages, session.messages, streamOverlay]);
   const stateMetrics = useMemo(() => decodeStateMetrics(session.state), [session.state]);
   const stateSummary = useMemo(
@@ -134,6 +141,7 @@ export function ConversationPanel({ isProfileOpen = false, onOpenProfile }: Conv
       sender: "user",
       text: trimmed,
       time: formatNowLabel(),
+      created_at: new Date().toISOString(),
       status: "queued"
     };
 
@@ -162,11 +170,14 @@ export function ConversationPanel({ isProfileOpen = false, onOpenProfile }: Conv
   async function processPendingMessage(message: PendingUserMessage) {
     const targetNpcId = resolvedNpcId;
     const targetContactName = activeContact.name;
+    const overlayCreatedAt = new Date().toISOString();
 
     setStreamOverlay({
       npcText: "",
-      isTyping: true,
-      typingPhase: "reading"
+      isTyping: false,
+      typingPhase: "reading",
+      time: formatNowLabel(overlayCreatedAt),
+      createdAt: overlayCreatedAt
     });
     setRuntimeHint("正在建立流式会话...");
 
@@ -183,7 +194,7 @@ export function ConversationPanel({ isProfileOpen = false, onOpenProfile }: Conv
             current
               ? {
                   ...current,
-                  isTyping: true,
+                  isTyping: payload.phase === "typing",
                   typingPhase: payload.phase
                 }
               : current
@@ -197,6 +208,18 @@ export function ConversationPanel({ isProfileOpen = false, onOpenProfile }: Conv
           if (payload.safety.status !== "clear") {
             setRuntimeHint(
               `安全守卫 ${formatSafetyStatusLabel(payload.safety.status)} · ${formatSafetyCategoryLabel(payload.safety.category)}`
+            );
+            return;
+          }
+
+          if (payload.delivery_mode === "silent") {
+            setRuntimeHint(`${targetContactName} 这轮明显在抽离，可能不会立刻回复。`);
+            return;
+          }
+
+          if (payload.delivery_mode === "delayed") {
+            setRuntimeHint(
+              `${targetContactName} 现在没有马上接话，更像真人聊天里先放一下，晚点再回。`
             );
             return;
           }
@@ -260,6 +283,11 @@ export function ConversationPanel({ isProfileOpen = false, onOpenProfile }: Conv
       return;
     }
 
+    if (result.response_mode === "COLD" || result.response_mode === "IGNORE") {
+      setRuntimeHint(result.feedback_text);
+      return;
+    }
+
     setRuntimeHint(
       `本轮判定 ${formatInteractionFitLabel(result.interaction_fit)} · 模式 ${formatResponseModeLabel(
         result.response_mode
@@ -274,7 +302,9 @@ export function ConversationPanel({ isProfileOpen = false, onOpenProfile }: Conv
           <div className="avatar-badge conversation-avatar">{getContactAvatar(activeContact.id, activeContact.mood)}</div>
           <div className="conversation-title-block">
             <h2>{activeContact.name}</h2>
-            {streamOverlay?.isTyping ? <span className="conversation-typing-label">正在输入中...</span> : null}
+            {streamOverlay?.isTyping && streamOverlay.typingPhase === "typing" ? (
+              <span className="conversation-typing-label">正在输入中...</span>
+            ) : null}
           </div>
         </button>
       </div>
@@ -546,10 +576,39 @@ function formatTypingPhaseHint(
   return `${contactName} 正在输入...`;
 }
 
-function formatNowLabel(): string {
-  return new Date().toLocaleTimeString("zh-CN", {
+function formatNowLabel(dateInput: string | number | Date = Date.now()): string {
+  return new Date(dateInput).toLocaleTimeString("zh-CN", {
     hour: "2-digit",
     minute: "2-digit",
     hour12: false
   });
+}
+
+function sortMessagesChronologically(messages: Message[]): Message[] {
+  return [...messages]
+    .map((message, index) => ({
+      message,
+      index,
+      timestamp: parseMessageTimestamp(message)
+    }))
+    .sort((left, right) => {
+      const leftHasTimestamp = Number.isFinite(left.timestamp);
+      const rightHasTimestamp = Number.isFinite(right.timestamp);
+
+      if (leftHasTimestamp && rightHasTimestamp && left.timestamp !== right.timestamp) {
+        return left.timestamp - right.timestamp;
+      }
+
+      return left.index - right.index;
+    })
+    .map(({ message }) => message);
+}
+
+function parseMessageTimestamp(message: Message): number {
+  if (!message.created_at) {
+    return Number.NaN;
+  }
+
+  const parsed = Date.parse(message.created_at);
+  return Number.isNaN(parsed) ? Number.NaN : parsed;
 }

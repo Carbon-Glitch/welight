@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any, AsyncIterator, Optional
 
 from fastapi import HTTPException
@@ -53,10 +54,11 @@ async def read_session(npc_id: str) -> ChatSessionResponse:
     if not contact:
         raise HTTPException(status_code=404, detail="NPC session not found.")
 
+    current_fit = get_last_interaction_fit(npc_id)  # type: ignore[arg-type]
     profile = build_response_profile(
-        state=_state_dict(contact),
-        interaction_fit=get_last_interaction_fit(npc_id),  # type: ignore[arg-type]
-        preferred_style=contact.preferred_style,
+        contact=contact,
+        interaction_fit=current_fit,
+        previous_interaction_fit=None,
     )
     return session.model_copy(update={"response_profile": profile})
 
@@ -92,12 +94,27 @@ async def stream_message_events(npc_id: str, text: str) -> AsyncIterator[dict[st
         "event": "reply_start",
         "data": {
             "interaction_fit": interaction_fit,
+            "agent_state": response_profile.agent_state,
             "response_mode": response_profile.mode,
+            "delivery_mode": response_profile.delivery_mode,
             "reply_delay_ms": response_profile.reply_delay_ms,
             "safety": _clear_safety_assessment().model_dump(mode="json"),
             "source": "grok" if grok_client.enabled else "fallback",
         },
     }
+
+    if response_profile.delivery_mode != "immediate":
+        reply_text, source = await _generate_reply(refreshed_contact, text, interaction_fit, history, response_profile)
+        final_result = await _finalize_turn(
+            npc_id=npc_id,
+            contact=refreshed_contact,
+            interaction_fit=interaction_fit,
+            response_profile=response_profile,
+            reply_text=reply_text,
+            source=source,
+        )
+        yield {"event": "final", "data": final_result.model_dump(mode="json")}
+        return
 
     reply_fragments: list[str] = []
     source = "fallback"
@@ -161,6 +178,7 @@ async def _prepare_turn(
     if input_safety.status != "clear":
         return await _build_safety_response(npc_id, contact, input_safety)
 
+    previous_interaction_fit = get_last_interaction_fit(npc_id)  # type: ignore[arg-type]
     interaction_fit = classify_interaction(contact, text)
     delta = state_delta_for(interaction_fit)
     await aapply_state(npc_id, delta)
@@ -170,9 +188,9 @@ async def _prepare_turn(
         raise HTTPException(status_code=404, detail="NPC session not found.")
 
     response_profile = build_response_profile(
-        state=_state_dict(refreshed_contact),
+        contact=refreshed_contact,
         interaction_fit=interaction_fit,
-        preferred_style=refreshed_contact.preferred_style,
+        previous_interaction_fit=previous_interaction_fit,
     )
     return history, interaction_fit, refreshed_contact, response_profile
 
@@ -190,7 +208,6 @@ async def _finalize_turn(
     if output_safety.status != "clear":
         safe_reply, feedback_text, safe_delay = build_safety_fallback(output_safety.category, contact.name)
         await aappend_message(npc_id, "npc", safe_reply)
-        await aappend_message(npc_id, "system", feedback_text)
         await acancel_pending_proactive_messages(npc_id)
         set_last_interaction_fit(npc_id, "NEUTRAL")
         return SendMessageResponse(
@@ -203,7 +220,44 @@ async def _finalize_turn(
             safety=output_safety,
         )
 
-    await aappend_message(npc_id, "npc", reply_text)
+    delivery_mode = response_profile.delivery_mode
+    reply_messages = _materialize_reply_messages(reply_text, response_profile.mode)
+
+    if delivery_mode == "silent":
+        await acancel_pending_proactive_messages(npc_id)
+        await _refresh_memory_if_needed(npc_id)
+        return SendMessageResponse(
+            session=await read_session(npc_id),
+            interaction_fit=interaction_fit,
+            response_mode=response_profile.mode,
+            source=source,  # type: ignore[arg-type]
+            reply_delay_ms=response_profile.reply_delay_ms,
+            feedback_text=feedback_text_for(contact.name, interaction_fit),
+            safety=_clear_safety_assessment(),
+        )
+
+    if delivery_mode == "delayed":
+        delayed_text = reply_messages[0] if reply_messages else reply_text.strip()
+        delay_seconds = max(1, round(response_profile.reply_delay_ms / 1000))
+        await aschedule_proactive_message(
+            npc_id=npc_id,
+            text=delayed_text,
+            delay_seconds=delay_seconds,
+            trigger=interaction_fit,
+        )
+        await _refresh_memory_if_needed(npc_id)
+        return SendMessageResponse(
+            session=await read_session(npc_id),
+            interaction_fit=interaction_fit,
+            response_mode=response_profile.mode,
+            source=source,  # type: ignore[arg-type]
+            reply_delay_ms=delay_seconds * 1000,
+            feedback_text=_delayed_feedback_text(contact.name, response_profile.mode, interaction_fit),
+            safety=_clear_safety_assessment(),
+        )
+
+    for reply_message in reply_messages:
+        await aappend_message(npc_id, "npc", reply_message)
     image_message = maybe_build_image_message(
         npc_id=contact.id,
         interaction_fit=interaction_fit,
@@ -221,7 +275,6 @@ async def _finalize_turn(
             asset_tone=image_message["asset_tone"],
         )
     feedback_text = feedback_text_for(contact.name, interaction_fit)
-    await aappend_message(npc_id, "system", feedback_text)
     await _refresh_memory_if_needed(npc_id)
     await _update_proactive_schedule(npc_id, contact, interaction_fit, response_profile.mode)
 
@@ -281,7 +334,9 @@ async def _build_system_prompt(
         f"中程记忆：{memory_line}\n"
         f"本轮互动结果：{interaction_fit}。\n"
         f"{build_prompt_instruction(response_profile)}\n"
-        "请只回复一条适合即时聊天软件的自然消息，不要解释系统规则，不要输出 JSON。"
+        "请像真人在即时聊天软件里说话。"
+        "不要解释系统规则，不要输出 JSON，不要加编号。"
+        "如果想连发多条消息，请直接用空一行分隔。"
     )
 
 
@@ -400,7 +455,6 @@ async def _deliver_due_proactive_if_needed(npc_id: str) -> None:
 async def _build_safety_response(npc_id: str, contact: ContactProfile, safety: SafetyAssessment) -> SendMessageResponse:
     reply_text, feedback_text, reply_delay_ms = build_safety_fallback(safety.category, contact.name)
     await aappend_message(npc_id, "npc", reply_text)
-    await aappend_message(npc_id, "system", feedback_text)
     await acancel_pending_proactive_messages(npc_id)
     set_last_interaction_fit(npc_id, "NEUTRAL")
     return SendMessageResponse(
@@ -421,10 +475,10 @@ def _clear_safety_assessment() -> SafetyAssessment:
 def _fallback_reply(contact: ContactProfile, interaction_fit: InteractionFit, user_text: str) -> str:
     if interaction_fit == "GOOD":
         if contact.id == "chenpi":
-            return "这句终于像个活人了。行，你接着说，我听着。"
+            return "这句终于像个活人了。\n\n行，你接着说，我听着。\n\n你今天到底是哪一步先把自己气炸的？"
         if contact.id == "linyue":
-            return "嗯，这样说我会愿意继续聊。你最近是不是其实挺累的？"
-        return "这样讲就对了。把重点说清楚，我可以认真给你一点建议。"
+            return "嗯，这样说我会愿意继续聊。\n\n你最近是不是其实挺累的？"
+        return "这样讲就对了。\n\n把重点说清楚，我可以认真给你一点建议。"
 
     if interaction_fit == "OFF":
         if contact.id == "chenpi":
@@ -444,3 +498,40 @@ def _fallback_reply(contact: ContactProfile, interaction_fit: InteractionFit, us
         return "先把今天最烦的那一段讲出来，我听完再说。"
 
     return "我看到了。你可以再说具体一点，我才知道该怎么回你。"
+
+
+def _materialize_reply_messages(reply_text: str, response_mode: str) -> list[str]:
+    normalized = reply_text.strip()
+    if not normalized:
+        return []
+
+    explicit_messages = [segment.strip() for segment in re.split(r"\n\s*\n", normalized) if segment.strip()]
+    if len(explicit_messages) > 1:
+        return explicit_messages[:3] if response_mode == "BURST" else [explicit_messages[0]]
+
+    if response_mode != "BURST":
+        return [normalized]
+
+    sentences = [segment.strip() for segment in re.split(r"(?<=[。！？!?])\s*", normalized) if segment.strip()]
+    if len(sentences) <= 1:
+        return [normalized]
+
+    part_count = min(3, len(sentences))
+    base_size, remainder = divmod(len(sentences), part_count)
+    messages: list[str] = []
+    cursor = 0
+    for index in range(part_count):
+        size = base_size + (1 if index < remainder else 0)
+        chunk = "".join(sentences[cursor : cursor + size]).strip()
+        cursor += size
+        if chunk:
+            messages.append(chunk)
+    return messages or [normalized]
+
+
+def _delayed_feedback_text(contact_name: str, response_mode: str, interaction_fit: InteractionFit) -> str:
+    if response_mode == "IGNORE":
+        return f"{contact_name} 明显在抽离这轮对话，不会立刻回复，甚至可能直接不回。"
+    if interaction_fit == "OFF":
+        return f"{contact_name} 没被这轮话题带进去，回复会晚一些，也会更冷一点。"
+    return f"{contact_name} 这会儿没有立刻接话，更像真人聊天里先晾一下再回。"

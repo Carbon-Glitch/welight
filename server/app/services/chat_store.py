@@ -22,6 +22,7 @@ from app.services.persistence_service import (
     apply_state_delta,
     cancel_pending_proactive_jobs_db,
     count_user_messages_db,
+    deliver_scheduled_proactive_job,
     delivered_proactive_count,
     ensure_npc_seeded,
     fetch_messages,
@@ -463,18 +464,9 @@ async def aget_session(npc_id: str, *, mark_read: bool = False) -> Optional[Chat
     messages = await fetch_messages(npc_id)
     state = contact_view.state
     response_profile = build_response_profile(
-        state={
-            "trust": state.trust,
-            "value": state.value,
-            "availability": state.availability,
-            "dopamine": state.dopamine,
-            "cortisol": state.cortisol,
-            "oxytocin": state.oxytocin,
-            "serotonin": state.serotonin,
-            "fear_of_loss": state.fear_of_loss,
-        },
+        contact=contact_view,
         interaction_fit=get_last_interaction_fit(npc_id),  # type: ignore[arg-type]
-        preferred_style=contact_view.preferred_style,
+        previous_interaction_fit=None,
     )
 
     return ChatSessionResponse(
@@ -594,7 +586,18 @@ async def acancel_pending_proactive_messages(npc_id: str) -> ProactiveSnapshot:
 
 async def adeliver_due_proactive_message(npc_id: str) -> Optional[ChatMessage]:
     await _ensure_seeded(npc_id)
-    return None
+    pending = await get_pending_proactive_job(npc_id)
+    if pending is None:
+        return None
+
+    scheduled_for = pending["scheduled_for"]
+    if scheduled_for > datetime.now(timezone.utc):
+        return None
+
+    delivered = await deliver_scheduled_proactive_job(str(pending["id"]))
+    if delivered is None:
+        return None
+    return ChatMessage(**delivered)
 
 
 async def aget_proactive_snapshot(npc_id: str) -> ProactiveSnapshot:
