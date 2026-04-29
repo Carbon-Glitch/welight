@@ -6,11 +6,13 @@ from app.schemas.admin import (
     AdminNpcDashboardResponse,
     AdminNpcOverview,
     AdminNpcRow,
+    BackfillNpcAvatarsRequest,
     GenerateNpcRequest,
     ToggleNpcChannelRequest,
 )
 from app.schemas.channel import ChannelPostResponse
 from app.services.chat_store import (
+    backfill_all_npc_avatars,
     frozen_channel_npcs_count,
     generate_admin_npcs,
     generated_contacts_count,
@@ -34,6 +36,12 @@ def npc_dashboard() -> AdminNpcDashboardResponse:
 @router.post("/npcs/generate", response_model=AdminNpcDashboardResponse)
 def generate_npcs(payload: GenerateNpcRequest) -> AdminNpcDashboardResponse:
     generate_admin_npcs(payload.count)
+    return _build_dashboard_response()
+
+
+@router.post("/npcs/avatars/backfill", response_model=AdminNpcDashboardResponse)
+def backfill_npc_avatars(payload: BackfillNpcAvatarsRequest) -> AdminNpcDashboardResponse:
+    backfill_all_npc_avatars(only_missing=payload.only_missing)
     return _build_dashboard_response()
 
 

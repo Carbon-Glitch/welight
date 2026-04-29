@@ -1,7 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { AvatarBadge } from "./AvatarBadge";
 import { getContactAvatar } from "../data/profiles";
 import {
   AdminDashboard,
+  backfillAdminNpcAvatars,
   fetchAdminDashboard,
   generateAdminNpcs,
   refreshAdminChannelPosts,
@@ -26,6 +28,11 @@ export function NpcStudioPage() {
       queryClient.setQueryData(["channel-posts"], posts);
       queryClient.invalidateQueries({ queryKey: ["admin-npc-dashboard"] });
     }
+  });
+
+  const backfillAvatarMutation = useMutation({
+    mutationFn: () => backfillAdminNpcAvatars(false),
+    onSuccess: syncDashboardState
   });
 
   const freezeMutation = useMutation({
@@ -56,6 +63,7 @@ export function NpcStudioPage() {
     queryClient.setQueryData(["admin-npc-dashboard"], dashboard);
     queryClient.setQueryData(["channel-posts"], dashboard.recentPosts);
     queryClient.invalidateQueries({ queryKey: ["contacts"] });
+    queryClient.invalidateQueries({ queryKey: ["session"] });
   }
 
   if (isLoading || !data) {
@@ -104,6 +112,14 @@ export function NpcStudioPage() {
             type="button"
           >
             {generateMutation.isPending ? "生成中..." : "批量生成 3 个"}
+          </button>
+          <button
+            className="ghost-button"
+            onClick={() => backfillAvatarMutation.mutate()}
+            disabled={backfillAvatarMutation.isPending}
+            type="button"
+          >
+            {backfillAvatarMutation.isPending ? "重生成中..." : "重生成全部真人头像"}
           </button>
         </div>
       </div>
@@ -174,7 +190,12 @@ export function NpcStudioPage() {
             <article key={npc.id} className="studio-npc-card">
               <div className="studio-npc-head">
                 <div className="studio-npc-identity">
-                  <div className="avatar-badge studio-npc-avatar">{getContactAvatar(npc.id, npc.mood)}</div>
+                  <AvatarBadge
+                    className="avatar-badge studio-npc-avatar"
+                    avatarUrl={npc.avatarUrl}
+                    fallback={getContactAvatar(npc.id, npc.mood)}
+                    alt={`${npc.name} 头像`}
+                  />
                   <div>
                     <strong>{npc.name}</strong>
                     <p>{npc.role}</p>

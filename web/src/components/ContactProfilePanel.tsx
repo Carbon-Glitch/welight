@@ -1,4 +1,5 @@
 import { ReactNode } from "react";
+import { AvatarBadge } from "./AvatarBadge";
 import { Contact } from "../data/mock";
 import { getContactAvatar, getContactProfile } from "../data/profiles";
 
@@ -15,7 +16,12 @@ export function ContactProfilePanel({ contact, onClose, action }: ContactProfile
     <aside className="panel profile-panel">
       <div className="profile-header">
         <div className="profile-hero">
-          <div className="profile-avatar">{getContactAvatar(contact.id, contact.mood)}</div>
+          <AvatarBadge
+            className="profile-avatar"
+            avatarUrl={contact.avatarUrl}
+            fallback={getContactAvatar(contact.id, contact.mood)}
+            alt={`${contact.name} 头像`}
+          />
           <div>
             <h2>{contact.name}</h2>
             <p className="profile-tagline">{contact.role}</p>

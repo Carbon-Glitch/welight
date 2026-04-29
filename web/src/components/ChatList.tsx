@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "react-router-dom";
+import { AvatarBadge } from "./AvatarBadge";
 import { getFallbackContacts } from "../data/mock";
 import { getContactAvatar } from "../data/profiles";
 import { fetchContacts } from "../lib/chatApi";
@@ -33,7 +34,12 @@ export function ChatList() {
               to={`/chat/${contact.id}`}
               className={isActive ? "contact-card active" : "contact-card"}
             >
-              <div className="avatar-badge">{getContactAvatar(contact.id, contact.mood)}</div>
+              <AvatarBadge
+                className="avatar-badge"
+                avatarUrl={contact.avatarUrl}
+                fallback={getContactAvatar(contact.id, contact.mood)}
+                alt={`${contact.name} 头像`}
+              />
               <div className="contact-main">
                 <div className="contact-row">
                   <strong>{contact.name}</strong>

@@ -27,6 +27,12 @@ class Settings(BaseSettings):
     xai_image_model: str = "grok-imagine-image"
     xai_image_response_format: str = "b64_json"
     xai_image_timeout_seconds: int = 90
+    r2_account_id: str = ""
+    r2_access_key_id: str = ""
+    r2_secret_access_key: str = ""
+    r2_bucket: str = ""
+    r2_public_base_url: str = ""
+    r2_region: str = "auto"
 
     model_config = SettingsConfigDict(env_file=".env", env_prefix="EGOSANDBOX_")
 

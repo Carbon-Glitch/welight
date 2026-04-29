@@ -5,6 +5,7 @@ export type Contact = {
   name: string;
   role: string;
   mood: string;
+  avatarUrl?: string;
   unread: number;
   relationshipStage: string;
   lastMessage: string;

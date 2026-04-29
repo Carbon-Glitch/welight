@@ -7,6 +7,7 @@ export type AdminNpcRow = {
   name: string;
   role: string;
   mood: string;
+  avatarUrl: string;
   trust: number;
   onlineStatus: string;
   lastMessage: string;
@@ -39,6 +40,7 @@ type ApiAdminNpcRow = {
   name: string;
   role: string;
   mood: string;
+  avatar_url?: string;
   trust: number;
   online_status: string;
   last_message: string;
@@ -134,6 +136,33 @@ export async function generateAdminNpcs(count: number): Promise<AdminDashboard> 
   };
 }
 
+export async function backfillAdminNpcAvatars(onlyMissing = true): Promise<AdminDashboard> {
+  const response = await fetch(`${API_BASE_URL}/admin/npcs/avatars/backfill`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({ only_missing: onlyMissing })
+  });
+
+  if (!response.ok) {
+    throw new Error(`Admin avatar backfill request failed: ${response.status}`);
+  }
+
+  const payload = (await response.json()) as ApiAdminDashboard;
+  return {
+    overview: {
+      totalNpcs: payload.overview.total_npcs,
+      generatedNpcs: payload.overview.generated_npcs,
+      unlockedNpcs: payload.overview.unlocked_npcs,
+      frozenChannelNpcs: payload.overview.frozen_channel_npcs,
+      totalChannelPosts: payload.overview.total_channel_posts
+    },
+    npcs: payload.npcs.map(mapAdminNpcRow),
+    recentPosts: payload.recent_posts.map(mapChannelPost)
+  };
+}
+
 export async function refreshAdminChannelPosts(): Promise<ChannelPost[]> {
   const response = await fetch(`${API_BASE_URL}/admin/channel/refresh`, {
     method: "POST"
@@ -170,6 +199,7 @@ function mapAdminNpcRow(row: ApiAdminNpcRow): AdminNpcRow {
     name: row.name,
     role: row.role,
     mood: row.mood,
+    avatarUrl: row.avatar_url ?? "",
     trust: row.trust,
     onlineStatus: row.online_status,
     lastMessage: row.last_message,

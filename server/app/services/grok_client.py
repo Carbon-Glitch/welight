@@ -209,6 +209,8 @@ def _extract_generated_image(payload: dict[str, Any]) -> dict[str, str]:
             revised_prompt = item.get("revised_prompt", "")
             return {
                 "image_url": f"data:image/jpeg;base64,{b64_json}",
+                "image_base64": b64_json,
+                "image_content_type": "image/jpeg",
                 "image_prompt": str(revised_prompt or ""),
             }
         image_url = item.get("url")

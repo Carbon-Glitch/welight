@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
+import { AvatarBadge } from "./AvatarBadge";
 import { ContactProfilePanel } from "./ContactProfilePanel";
 import { getFallbackContacts } from "../data/mock";
 import { getContactAvatar, getContactProfile } from "../data/profiles";
@@ -36,7 +37,12 @@ export function ContactsPage() {
                 className={isActive ? "contact-directory-item active" : "contact-directory-item"}
                 onClick={() => setSelectedContactId(contact.id)}
               >
-                <div className="avatar-badge directory-avatar">{getContactAvatar(contact.id, contact.mood)}</div>
+                <AvatarBadge
+                  className="avatar-badge directory-avatar"
+                  avatarUrl={contact.avatarUrl}
+                  fallback={getContactAvatar(contact.id, contact.mood)}
+                  alt={`${contact.name} 头像`}
+                />
                 <div className="directory-main">
                   <div className="directory-row">
                     <strong>{contact.name}</strong>

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "react-router-dom";
+import { AvatarBadge } from "./AvatarBadge";
 import { Contact, Message, getFallbackSession } from "../data/mock";
 import { getContactAvatar, getSelfProfile } from "../data/profiles";
 import { SafetyAssessment, getContactById, pollSession, sendMessage, sendMessageStream } from "../lib/chatApi";
@@ -299,7 +300,12 @@ export function ConversationPanel({ isProfileOpen = false, onOpenProfile }: Conv
     <section className="panel conversation-panel">
       <div className="panel-heading panel-heading-tight conversation-header">
         <button className="conversation-identity" onClick={onOpenProfile} type="button">
-          <div className="avatar-badge conversation-avatar">{getContactAvatar(activeContact.id, activeContact.mood)}</div>
+          <AvatarBadge
+            className="avatar-badge conversation-avatar"
+            avatarUrl={activeContact.avatarUrl}
+            fallback={getContactAvatar(activeContact.id, activeContact.mood)}
+            alt={`${activeContact.name} 头像`}
+          />
           <div className="conversation-title-block">
             <h2>{activeContact.name}</h2>
             {streamOverlay?.isTyping && streamOverlay.typingPhase === "typing" ? (
@@ -443,7 +449,12 @@ export function ConversationPanel({ isProfileOpen = false, onOpenProfile }: Conv
             }
           >
             {message.sender === "npc" ? (
-              <div className="message-avatar npc">{getContactAvatar(activeContact.id, activeContact.mood)}</div>
+              <AvatarBadge
+                className="message-avatar npc"
+                avatarUrl={activeContact.avatarUrl}
+                fallback={getContactAvatar(activeContact.id, activeContact.mood)}
+                alt={`${activeContact.name} 头像`}
+              />
             ) : null}
             {isImageMessage(message) ? (
               message.image_url ? (

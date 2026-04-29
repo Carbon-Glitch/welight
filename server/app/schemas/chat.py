@@ -20,6 +20,7 @@ class ContactSummary(BaseModel):
     name: str
     role: str
     mood: str
+    avatar_url: str = ""
     unread: int
     relationship_stage: str
     last_message: str

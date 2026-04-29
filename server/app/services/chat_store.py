@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import json
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Optional, Tuple
 from uuid import uuid4
 
@@ -16,6 +18,8 @@ from app.schemas.chat import (
     ReferralSnapshot,
     StateSnapshot,
 )
+from app.services.asset_service import build_npc_avatar_prompt
+from app.services.image_pipeline_service import generate_and_store_image
 from app.services.memory_service import MEMORY_REFRESH_INTERVAL, MemoryDraft, empty_memory_draft
 from app.services.npc_agent_service import (
     build_dynamic_channel_post_payloads,
@@ -62,6 +66,7 @@ class ContactProfile:
     name: str
     role: str
     mood: str
+    avatar_url: str
     unread: int
     relationship_stage: str
     last_message: str
@@ -80,6 +85,8 @@ class ContactProfile:
     life_scene_tags: list[str] = field(default_factory=list)
     photo_motifs: list[str] = field(default_factory=list)
     image_tone: str = "gentle"
+    avatar_style: str = ""
+    avatar_prompt: str = ""
 
 
 @dataclass
@@ -133,6 +140,9 @@ class ConversationStore:
     frozen_channel_npc_ids: set[str] = field(default_factory=set)
 
 
+AVATAR_REGISTRY_PATH = Path(__file__).resolve().parent.parent / "data" / "npc_avatar_registry.json"
+
+
 def _now_label() -> str:
     return datetime.now().strftime("%H:%M")
 
@@ -168,6 +178,7 @@ def _contact_profile_from_payload(payload: dict[str, Any]) -> ContactProfile:
         name=str(payload["name"]),
         role=str(payload["role"]),
         mood=str(payload["mood"]),
+        avatar_url=str(payload.get("avatar_url", "")),
         unread=int(payload.get("unread", 0)),
         relationship_stage=str(payload.get("relationship_stage", "Stage 1")),
         last_message=str(payload.get("last_message", "")),
@@ -195,6 +206,8 @@ def _contact_profile_from_payload(payload: dict[str, Any]) -> ContactProfile:
         life_scene_tags=list(payload.get("life_scene_tags", [])),
         photo_motifs=list(payload.get("photo_motifs", [])),
         image_tone=str(payload.get("image_tone", "gentle")),
+        avatar_style=str(payload.get("avatar_style", "")),
+        avatar_prompt=str(payload.get("avatar_prompt", "")),
     )
 
 
@@ -206,6 +219,7 @@ def _seed_store() -> ConversationStore:
             name="陈皮",
             role="大学损友",
             mood="🔥",
+            avatar_url="",
             unread=2,
             relationship_stage="Stage 2",
             last_message="行啊，那你先讲讲今天到底被谁气到了。",
@@ -236,12 +250,14 @@ def _seed_store() -> ConversationStore:
             life_scene_tags=["下班夜宵摊", "地铁站出口", "公司楼下抽风口"],
             photo_motifs=["🍢", "🛵", "🥤"],
             image_tone="chaotic",
+            avatar_style="male in his early 20s, sharp but approachable face, slightly messy short black hair, casual streetwear, expressive eyes, looks like a loyal but blunt college friend",
         ),
         "linyue": ContactProfile(
             id="linyue",
             name="林悦",
             role="大学暧昧",
             mood="☁️",
+            avatar_url="",
             unread=0,
             relationship_stage="Stage 1",
             last_message="你别急着解释，我只是想知道你最近过得怎么样。",
@@ -272,12 +288,14 @@ def _seed_store() -> ConversationStore:
             life_scene_tags=["下雨后的街口", "回家路上的窗边位", "深夜还亮着的小店"],
             photo_motifs=["🌧", "🪟", "💙"],
             image_tone="gentle",
+            avatar_style="female in her early 20s, soft and restrained expression, medium-length dark hair, understated makeup, clean minimal outfit, gentle but guarded presence",
         ),
         "zhouyuan": ContactProfile(
             id="zhouyuan",
             name="周远",
             role="公司前辈",
             mood="🎧",
+            avatar_url="",
             unread=0,
             relationship_stage="Stage 1",
             last_message="刚开完会，晚点聊。",
@@ -308,12 +326,14 @@ def _seed_store() -> ConversationStore:
             life_scene_tags=["会议室散场以后", "写字楼电梯口", "加班回家的路上"],
             photo_motifs=["💼", "☕", "🌆"],
             image_tone="steady",
+            avatar_style="male in his late 20s, composed and reliable look, neat short hair, office-casual shirt or knitwear, calm eyes, strong sense of boundaries",
         ),
         "tangning": ContactProfile(
             id="tangning",
             name="唐宁",
             role="地下乐队主唱",
             mood="🎸",
+            avatar_url="",
             unread=0,
             relationship_stage="Stage 1",
             last_message="",
@@ -344,12 +364,14 @@ def _seed_store() -> ConversationStore:
             life_scene_tags=["散场后的后台", "凌晨还亮着的排练室", "返场以后空掉的舞台边"],
             photo_motifs=["🎸", "🔥", "🎧"],
             image_tone="electric",
+            avatar_style="female in her early 20s, indie band vocalist energy, slightly sharp features, dark layered hair, subtle stage-inspired styling, confident but emotionally intense",
         ),
         "suhe": ContactProfile(
             id="suhe",
             name="苏荷",
             role="摄影社学姐",
             mood="📷",
+            avatar_url="",
             unread=0,
             relationship_stage="Stage 1",
             last_message="",
@@ -380,6 +402,7 @@ def _seed_store() -> ConversationStore:
             life_scene_tags=["展览散场以后", "便利店门口的白光", "夜里风很轻的街角"],
             photo_motifs=["📷", "🌙", "🖤"],
             image_tone="moody",
+            avatar_style="female in her early 20s, observant and artistic vibe, natural face, soft dark hair, muted palette clothing, quiet gaze like a photography student",
         ),
     }
 
@@ -454,6 +477,10 @@ def _seed_store() -> ConversationStore:
         memories[generated_contact.id] = empty_memory_draft()
         proactive_jobs[generated_contact.id] = []
         generated_contact_ids.add(generated_contact.id)
+
+    avatar_registry = _load_avatar_registry()
+    for contact in contacts.values():
+        _apply_avatar_registry(contact, avatar_registry)
 
     channel_posts = {
         "p1": ChannelPost(
@@ -561,6 +588,40 @@ def _seed_store() -> ConversationStore:
         last_interaction_fit=last_interaction_fit,
         generated_contact_ids=generated_contact_ids,
     )
+
+
+def _load_avatar_registry() -> dict[str, dict[str, str]]:
+    if not AVATAR_REGISTRY_PATH.exists():
+        return {}
+
+    try:
+        raw = json.loads(AVATAR_REGISTRY_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+    if not isinstance(raw, dict):
+        return {}
+    return {str(key): value for key, value in raw.items() if isinstance(value, dict)}
+
+
+def _save_avatar_registry_entry(contact: ContactProfile) -> None:
+    registry = _load_avatar_registry()
+    registry[contact.id] = {
+        "avatar_url": contact.avatar_url,
+        "avatar_prompt": contact.avatar_prompt,
+        "avatar_style": contact.avatar_style,
+    }
+    AVATAR_REGISTRY_PATH.parent.mkdir(parents=True, exist_ok=True)
+    AVATAR_REGISTRY_PATH.write_text(json.dumps(registry, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _apply_avatar_registry(contact: ContactProfile, registry: dict[str, dict[str, str]]) -> None:
+    saved = registry.get(contact.id)
+    if not saved:
+        return
+    contact.avatar_url = str(saved.get("avatar_url", "") or contact.avatar_url)
+    contact.avatar_prompt = str(saved.get("avatar_prompt", "") or contact.avatar_prompt)
+    contact.avatar_style = str(saved.get("avatar_style", "") or contact.avatar_style)
 
 
 STORE = _seed_store()
@@ -912,6 +973,7 @@ def _contact_to_agent_payload(contact: ContactProfile) -> dict[str, Any]:
         "name": contact.name,
         "role": contact.role,
         "mood": contact.mood,
+        "avatar_url": contact.avatar_url,
         "response_hint": contact.response_hint,
         "preferred_style": contact.preferred_style,
         "state": _seed_state_dict(contact),
@@ -920,6 +982,8 @@ def _contact_to_agent_payload(contact: ContactProfile) -> dict[str, Any]:
         "life_scene_tags": list(contact.life_scene_tags),
         "photo_motifs": list(contact.photo_motifs),
         "image_tone": contact.image_tone,
+        "avatar_style": contact.avatar_style,
+        "avatar_prompt": contact.avatar_prompt,
     }
 
 
@@ -987,6 +1051,7 @@ def generate_admin_npcs(count: int) -> list[ContactProfile]:
         STORE.proactive_jobs[contact.id] = []
         STORE.generated_contact_ids.add(contact.id)
         STORE.last_interaction_fit.setdefault(contact.id, "NEUTRAL")
+        ensure_contact_avatar(contact)
         created.append(contact)
 
     STORE.last_channel_refresh_slot = ""
@@ -1024,6 +1089,7 @@ def list_admin_npc_rows() -> list[dict[str, Any]]:
                 "name": contact.name,
                 "role": contact.role,
                 "mood": contact.mood,
+                "avatar_url": contact.avatar_url,
                 "trust": round(contact.state.trust, 3),
                 "online_status": contact.online_status,
                 "last_message": contact.last_message,
@@ -1390,6 +1456,7 @@ def _to_contact_summary(contact: ContactProfile) -> ContactSummary:
         name=contact.name,
         role=contact.role,
         mood=contact.mood,
+        avatar_url=contact.avatar_url,
         unread=contact.unread,
         relationship_stage=contact.relationship_stage,
         last_message=contact.last_message,
@@ -1397,6 +1464,44 @@ def _to_contact_summary(contact: ContactProfile) -> ContactSummary:
         response_hint=contact.response_hint,
         trust=contact.state.trust,
     )
+
+
+def ensure_contact_avatar(contact: ContactProfile, *, force: bool = False) -> ContactProfile:
+    if contact.avatar_url and not force:
+        return contact
+
+    prompt = build_npc_avatar_prompt(
+        npc_name=contact.name,
+        role=contact.role,
+        vibe=contact.channel_style or contact.preferred_style or contact.system_prompt,
+        interests=contact.likes,
+        tone=contact.image_tone,
+        appearance_hint=contact.avatar_style,
+    )
+    try:
+        result = generate_and_store_image(prompt=prompt, key_prefix=f"npc-avatars/{contact.id}")
+    except RuntimeError:
+        return contact
+
+    image_url = str(result.get("image_url", "")).strip()
+    if image_url:
+        contact.avatar_url = image_url
+    contact.avatar_prompt = str(result.get("image_prompt", "")).strip() or prompt
+    if contact.avatar_url:
+        _save_avatar_registry_entry(contact)
+    return contact
+
+
+def backfill_all_npc_avatars(*, only_missing: bool = True) -> list[ContactProfile]:
+    updated: list[ContactProfile] = []
+    for contact in STORE.contacts.values():
+        if only_missing and contact.avatar_url:
+            continue
+        before = contact.avatar_url
+        ensure_contact_avatar(contact, force=not only_missing)
+        if contact.avatar_url and contact.avatar_url != before:
+            updated.append(contact)
+    return updated
 
 
 def _apply_dynamic_presence(contact: ContactProfile) -> None:

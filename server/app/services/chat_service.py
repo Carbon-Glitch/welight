@@ -34,6 +34,7 @@ from app.services.chat_store import (
     set_last_interaction_fit,
 )
 from app.services.grok_client import GrokClient
+from app.services.image_pipeline_service import generate_and_store_image
 from app.services.interaction import classify_interaction, feedback_text_for, state_delta_for
 from app.services.memory_service import build_memory_draft, should_refresh_memory
 from app.services.response_profile import build_prompt_instruction, build_response_profile, build_typing_script
@@ -382,7 +383,7 @@ async def _build_image_message_payload(
     payload["image_prompt"] = prompt
 
     try:
-        image_result = grok_client.generate_image(prompt=prompt)
+        image_result = generate_and_store_image(prompt=prompt, key_prefix=f"chat-images/{npc_id}")
     except RuntimeError:
         return payload
 

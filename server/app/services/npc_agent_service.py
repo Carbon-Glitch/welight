@@ -5,10 +5,7 @@ from datetime import datetime, timedelta, timezone
 from random import Random
 from typing import Any, Iterable, Mapping
 
-from app.services.grok_client import GrokClient
-
-
-grok_client = GrokClient()
+from app.services.image_pipeline_service import generate_and_store_image
 
 
 @dataclass(frozen=True)
@@ -27,6 +24,7 @@ class PersonaArchetype:
     starter_templates: tuple[str, ...]
     active_hours: tuple[int, int]
     image_tone: str
+    avatar_style_pool: tuple[str, ...]
 
 
 ARCHETYPES: dict[str, PersonaArchetype] = {
@@ -45,6 +43,7 @@ ARCHETYPES: dict[str, PersonaArchetype] = {
         starter_templates=("你如果只是想打个招呼，那先说说你刚刚到底看到了什么。", "别急着夸，先告诉我哪一个细节让你停下来。"),
         active_hours=(20, 1),
         image_tone="moody",
+        avatar_style_pool=("adult in early 20s, artistic and observant, natural styling, dark hair, quiet eyes", "adult with understated fashion, lived-in city vibe, soft but distant expression"),
     ),
     "night_shift": PersonaArchetype(
         key="night_shift",
@@ -61,6 +60,7 @@ ARCHETYPES: dict[str, PersonaArchetype] = {
         starter_templates=("这个点来找我，最好别只是礼貌打卡。", "如果你真想聊，就挑一句最不客气的真话先说。"),
         active_hours=(22, 3),
         image_tone="electric",
+        avatar_style_pool=("adult in early-to-mid 20s, nightlife worker vibe, stylish but not glossy, dark hair, alert eyes", "adult with livehouse or bar after-hours energy, expressive face, slightly tired but magnetic"),
     ),
     "office_wanderer": PersonaArchetype(
         key="office_wanderer",
@@ -77,6 +77,7 @@ ARCHETYPES: dict[str, PersonaArchetype] = {
         starter_templates=("来都来了，别绕弯，直接说你想聊什么。", "我不介意你带情绪来，但最好先让我知道重点。"),
         active_hours=(9, 23),
         image_tone="steady",
+        avatar_style_pool=("adult in mid 20s, office-casual look, neat hair, dependable expression", "adult with polished but slightly tired corporate vibe, calm gaze, practical styling"),
     ),
 }
 
@@ -126,6 +127,7 @@ def build_generated_npc_payload(
         "name": name,
         "role": role,
         "mood": mood,
+        "avatar_url": "",
         "unread": 0,
         "relationship_stage": "Stage 1",
         "last_message": "",
@@ -158,6 +160,8 @@ def build_generated_npc_payload(
         "life_scene_tags": _sample_many(rng, archetype.scene_pool, 3),
         "photo_motifs": _sample_many(rng, archetype.photo_pool, 3),
         "image_tone": archetype.image_tone,
+        "avatar_style": rng.choice(archetype.avatar_style_pool),
+        "avatar_prompt": "",
         "archetype_key": archetype.key,
     }
 
@@ -276,7 +280,7 @@ def _attach_generated_channel_image(
     payload["image_prompt"] = prompt
 
     try:
-        result = grok_client.generate_image(prompt=prompt)
+        result = generate_and_store_image(prompt=prompt, key_prefix=f"channel-images/{contact['id']}")
     except RuntimeError:
         return
 

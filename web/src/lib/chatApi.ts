@@ -64,6 +64,7 @@ type ApiContact = {
   name: string;
   role: string;
   mood: string;
+  avatar_url?: string;
   unread: number;
   relationship_stage: string;
   last_message: string;
@@ -662,6 +663,7 @@ function mapContact(contact: ApiContact): Contact {
     name: contact.name,
     role: contact.role,
     mood: contact.mood,
+    avatarUrl: contact.avatar_url ?? "",
     unread: contact.unread,
     relationshipStage: contact.relationship_stage,
     lastMessage: contact.last_message,

@@ -10,6 +10,7 @@ class AdminNpcRow(BaseModel):
     name: str
     role: str
     mood: str
+    avatar_url: str = ""
     trust: float = Field(ge=0.0, le=1.0)
     online_status: str
     last_message: str
@@ -39,6 +40,10 @@ class AdminNpcDashboardResponse(BaseModel):
 
 class GenerateNpcRequest(BaseModel):
     count: int = Field(default=1, ge=1, le=5)
+
+
+class BackfillNpcAvatarsRequest(BaseModel):
+    only_missing: bool = True
 
 
 class ToggleNpcChannelRequest(BaseModel):
