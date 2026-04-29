@@ -24,6 +24,9 @@ class Settings(BaseSettings):
     xai_temperature: float = 0.8
     xai_max_output_tokens: int = 220
     xai_timeout_seconds: int = 60
+    xai_image_model: str = "grok-imagine-image"
+    xai_image_response_format: str = "b64_json"
+    xai_image_timeout_seconds: int = 90
 
     model_config = SettingsConfigDict(env_file=".env", env_prefix="EGOSANDBOX_")
 

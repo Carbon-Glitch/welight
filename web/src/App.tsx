@@ -4,6 +4,7 @@ import { ChatList } from "./components/ChatList";
 import { ChannelFeed } from "./components/ChannelFeed";
 import { ContactProfilePanel } from "./components/ContactProfilePanel";
 import { ContactsPage } from "./components/ContactsPage";
+import { NpcStudioPage } from "./components/NpcStudioPage";
 import { ConversationPanel } from "./components/ConversationPanel";
 import { MomentsFeed } from "./components/MomentsFeed";
 import { ProfilePage } from "./components/ProfilePage";
@@ -50,6 +51,7 @@ export default function App() {
         <Route path="/contacts" element={<ContactsPage />} />
         <Route path="/moments" element={<MomentsFeed scope="friends" />} />
         <Route path="/channel" element={<ChannelPage />} />
+        <Route path="/studio" element={<NpcStudioPage />} />
         <Route path="/me" element={<ProfilePage />} />
       </Route>
     </Routes>

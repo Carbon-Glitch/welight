@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { getSelfProfile } from "../data/profiles";
 
 export function ProfilePage() {
@@ -40,6 +41,11 @@ export function ProfilePage() {
               {interest}
             </span>
           ))}
+        </div>
+        <div className="profile-action-row">
+          <Link to="/studio" className="send-button profile-message-button">
+            打开 NPC 控制台
+          </Link>
         </div>
       </div>
     </section>

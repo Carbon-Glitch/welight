@@ -1,6 +1,6 @@
 from fastapi import APIRouter
 
-from app.services.chat_store import total_contacts_count, unlocked_contacts_count
+from app.services.chat_store import list_channel_posts, total_contacts_count, unlocked_contacts_count
 
 router = APIRouter(tags=["bootstrap"])
 
@@ -16,7 +16,7 @@ def bootstrap() -> dict:
         "mvp_scope": {
             "contacts": total_contacts_count(),
             "unlocked_contacts": unlocked_contacts_count(),
-            "channel_posts": 4,
+            "channel_posts": len(list_channel_posts()),
             "reply_modes": ["NORMAL", "COLD", "BURST", "IGNORE", "PROACTIVE"],
         },
     }

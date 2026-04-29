@@ -997,6 +997,13 @@ button:disabled {
   background: linear-gradient(145deg, rgba(255, 252, 247, 0.96), rgba(255, 243, 232, 0.92));
 }
 
+.message-photo-card {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  padding: 10px;
+}
+
 .message-image-card.chaotic {
   background: linear-gradient(145deg, rgba(255, 233, 213, 0.96), rgba(255, 197, 170, 0.95));
 }
@@ -1044,6 +1051,19 @@ button:disabled {
 .message-image-meta span {
   color: var(--muted);
   font-size: 0.82rem;
+}
+
+.message-photo {
+  width: 100%;
+  max-width: 320px;
+  aspect-ratio: 4 / 5;
+  object-fit: cover;
+  display: block;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.42);
+  box-shadow:
+    inset 0 0 0 1px rgba(119, 79, 54, 0.08),
+    0 10px 24px rgba(79, 57, 45, 0.12);
 }
 
 .composer-card {
@@ -1131,6 +1151,179 @@ button:disabled {
 
 .feed-content {
   font-size: 1rem;
+}
+
+.feed-image-card {
+  margin-top: 14px;
+  max-width: min(100%, 520px);
+  min-width: 220px;
+}
+
+.feed-image-frame {
+  width: min(100%, 520px);
+  margin-top: 14px;
+  border-radius: 24px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.62);
+  box-shadow:
+    inset 0 0 0 1px rgba(119, 79, 54, 0.08),
+    0 12px 24px rgba(79, 57, 45, 0.1);
+}
+
+.feed-photo {
+  width: 100%;
+  max-width: 520px;
+  aspect-ratio: 4 / 5;
+  object-fit: cover;
+  display: block;
+}
+
+.feed-image-fallback {
+  width: min(100%, 520px);
+  min-height: 220px;
+  margin-top: 14px;
+  display: grid;
+  place-items: center;
+  border-radius: 24px;
+  background: linear-gradient(145deg, rgba(255, 252, 247, 0.96), rgba(255, 243, 232, 0.92));
+  box-shadow:
+    inset 0 0 0 1px rgba(119, 79, 54, 0.08),
+    0 10px 22px rgba(115, 78, 58, 0.08);
+}
+
+.feed-image-fallback.chaotic {
+  background: linear-gradient(145deg, rgba(255, 233, 213, 0.96), rgba(255, 197, 170, 0.95));
+}
+
+.feed-image-fallback.supportive {
+  background: linear-gradient(145deg, rgba(255, 241, 230, 0.96), rgba(255, 223, 204, 0.95));
+}
+
+.feed-image-fallback.gentle {
+  background: linear-gradient(145deg, rgba(245, 244, 255, 0.96), rgba(228, 235, 251, 0.95));
+}
+
+.feed-image-fallback.steady {
+  background: linear-gradient(145deg, rgba(239, 245, 255, 0.96), rgba(216, 227, 245, 0.95));
+}
+
+.feed-image-fallback.electric {
+  background: linear-gradient(145deg, rgba(255, 236, 196, 0.96), rgba(255, 198, 120, 0.95));
+}
+
+.feed-image-fallback.moody {
+  background: linear-gradient(145deg, rgba(231, 238, 247, 0.96), rgba(209, 223, 238, 0.95));
+}
+
+.npc-studio-page {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.studio-action-row,
+.studio-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.studio-overview-grid,
+.studio-metric-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  gap: 12px;
+}
+
+.studio-overview-card,
+.studio-post-card,
+.studio-npc-card {
+  padding: 16px;
+  border-radius: 22px;
+  background: rgba(246, 248, 251, 0.94);
+  box-shadow: inset 0 0 0 1px rgba(37, 52, 42, 0.07);
+}
+
+.studio-overview-card p,
+.studio-post-card p,
+.studio-npc-copy,
+.studio-npc-hint,
+.studio-npc-last {
+  margin: 0;
+}
+
+.studio-overview-card strong {
+  display: block;
+  margin-top: 10px;
+  font-size: 1.8rem;
+}
+
+.studio-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.studio-section-header,
+.studio-post-meta,
+.studio-npc-head,
+.studio-npc-identity {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.studio-post-list,
+.studio-npc-list {
+  display: grid;
+  gap: 12px;
+}
+
+.studio-post-list {
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+
+.studio-npc-list {
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+}
+
+.studio-post-meta strong,
+.studio-npc-identity strong {
+  display: block;
+}
+
+.studio-post-meta span,
+.studio-npc-identity p,
+.studio-empty,
+.studio-npc-hint,
+.studio-npc-last {
+  color: var(--muted);
+}
+
+.studio-npc-avatar {
+  width: 52px;
+  height: 52px;
+  flex-shrink: 0;
+}
+
+.studio-npc-head {
+  align-items: flex-start;
+}
+
+.studio-npc-identity {
+  justify-content: flex-start;
+}
+
+.studio-npc-copy {
+  margin-top: 12px;
+  line-height: 1.5;
+}
+
+.studio-npc-hint,
+.studio-npc-last {
+  margin-top: 8px;
+  line-height: 1.45;
 }
 
 .feed-status-row {

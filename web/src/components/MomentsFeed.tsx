@@ -43,17 +43,6 @@ export function MomentsFeed({ scope }: MomentsFeedProps) {
 
   return (
     <section className="panel">
-      <div className="panel-heading">
-        <div>
-          <p className="eyebrow">{isFriendsScope ? "Moments" : "Square"}</p>
-          <h2>{isFriendsScope ? "好友动态" : "社交广场"}</h2>
-          <p className="panel-subcopy">
-            {isFriendsScope ? "这里只看你已经认识的好友动态。" : "这里会看到所有社交角色的公开动态。"}
-          </p>
-        </div>
-        <div className="header-chip">{filteredPosts.length} 条</div>
-      </div>
-
       <div className="feed-list">
         {filteredPosts.map((post) => (
           <article key={post.id} className="feed-card">
@@ -73,11 +62,25 @@ export function MomentsFeed({ scope }: MomentsFeedProps) {
                 >
                   {greetMutation.isPending ? "处理中..." : post.greetLabel}
                 </button>
-              ) : (
-                <span className="unlock-chip unlocked">好友动态</span>
-              )}
+              ) : null}
             </div>
             <p className="feed-content">{post.content}</p>
+            {post.contentType === "image" || post.assetEmoji || post.assetLabel ? (
+              post.imageUrl ? (
+                <div className={`feed-image-frame ${post.assetTone || "gentle"}`}>
+                  <img
+                    className="feed-photo"
+                    src={post.imageUrl}
+                    alt={post.assetLabel || post.imagePrompt || "朋友圈图片"}
+                    loading="lazy"
+                  />
+                </div>
+              ) : (
+                <div className={`feed-image-fallback ${post.assetTone || "gentle"}`}>
+                  <div className="message-image-emoji">{post.assetEmoji || "🖼️"}</div>
+                </div>
+              )
+            ) : null}
             <div className="feed-status-row">
               <p className="feed-teaser">{post.teaser}</p>
               <span className={post.isContactUnlocked ? "unlock-chip unlocked" : "unlock-chip locked"}>

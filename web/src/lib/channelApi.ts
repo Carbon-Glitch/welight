@@ -18,7 +18,14 @@ type ApiChannelPost = {
   author_npc_id: string;
   emotion: string;
   time: string;
+  created_at?: string;
   content: string;
+  content_type?: "text" | "image";
+  asset_emoji?: string;
+  asset_label?: string;
+  asset_tone?: string;
+  image_url?: string;
+  image_prompt?: string;
   teaser: string;
   reactions: ApiReaction[];
   unlock_npc_id?: string;
@@ -127,7 +134,14 @@ function mapChannelPost(post: ApiChannelPost): ChannelPost {
     authorNpcId: post.author_npc_id,
     emotion: post.emotion,
     time: post.time,
+    createdAt: post.created_at,
     content: post.content,
+    contentType: post.content_type,
+    assetEmoji: post.asset_emoji,
+    assetLabel: post.asset_label,
+    assetTone: post.asset_tone,
+    imageUrl: post.image_url,
+    imagePrompt: post.image_prompt,
     teaser: post.teaser,
     reactions: post.reactions,
     unlockNpcId: post.unlock_npc_id,

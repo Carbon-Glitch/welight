@@ -18,7 +18,14 @@ class ChannelPostResponse(BaseModel):
     author_npc_id: str
     emotion: str
     time: str
+    created_at: str = ""
     content: str
+    content_type: str = "text"
+    asset_emoji: str = ""
+    asset_label: str = ""
+    asset_tone: str = ""
+    image_url: str = ""
+    image_prompt: str = ""
     teaser: str
     reactions: list[ChannelReaction]
     unlock_npc_id: Optional[str] = None

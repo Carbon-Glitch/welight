@@ -129,6 +129,45 @@ class GrokClient:
         if not saw_token:
             raise RuntimeError(f"Grok API returned no streamed text for {npc_name}.")
 
+    def generate_image(
+        self,
+        *,
+        prompt: str,
+    ) -> dict[str, str]:
+        if not self.enabled:
+            raise RuntimeError("XAI_API_KEY is not configured.")
+
+        payload = {
+            "model": self.settings.xai_image_model,
+            "prompt": prompt,
+            "response_format": self.settings.xai_image_response_format,
+        }
+
+        body = json.dumps(payload).encode("utf-8")
+        req = request.Request(
+            url=f"{self.settings.xai_base_url}/images/generations",
+            data=body,
+            method="POST",
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {self.settings.xai_api_key}",
+            },
+        )
+
+        try:
+            with request.urlopen(req, timeout=self.settings.xai_image_timeout_seconds) as response:
+                raw = json.loads(response.read().decode("utf-8"))
+        except error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="ignore")
+            raise RuntimeError(f"Grok image API HTTP error: {exc.code} {detail}") from exc
+        except error.URLError as exc:
+            raise RuntimeError(f"Grok image API network error: {exc.reason}") from exc
+
+        image = _extract_generated_image(raw)
+        if not image:
+            raise RuntimeError("Grok image API returned no image payload.")
+        return image
+
 
 def _extract_output_text(payload: dict[str, Any]) -> str:
     output = payload.get("output", [])
@@ -155,3 +194,28 @@ def _extract_chunk_text(payload: dict[str, Any]) -> str:
             fragments.append(content)
 
     return "".join(fragments)
+
+
+def _extract_generated_image(payload: dict[str, Any]) -> dict[str, str]:
+    data = payload.get("data", [])
+    if not isinstance(data, list):
+        return {}
+
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        b64_json = item.get("b64_json")
+        if isinstance(b64_json, str) and b64_json:
+            revised_prompt = item.get("revised_prompt", "")
+            return {
+                "image_url": f"data:image/jpeg;base64,{b64_json}",
+                "image_prompt": str(revised_prompt or ""),
+            }
+        image_url = item.get("url")
+        if isinstance(image_url, str) and image_url:
+            revised_prompt = item.get("revised_prompt", "")
+            return {
+                "image_url": image_url,
+                "image_prompt": str(revised_prompt or ""),
+            }
+    return {}

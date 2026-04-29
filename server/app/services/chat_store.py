@@ -17,6 +17,12 @@ from app.schemas.chat import (
     StateSnapshot,
 )
 from app.services.memory_service import MEMORY_REFRESH_INTERVAL, MemoryDraft, empty_memory_draft
+from app.services.npc_agent_service import (
+    build_dynamic_channel_post_payloads,
+    build_generated_npc_payload,
+    build_generated_npc_payloads,
+    channel_slot_key,
+)
 from app.services.persistence_service import (
     append_message_record,
     apply_state_delta,
@@ -69,6 +75,11 @@ class ContactProfile:
     system_prompt: str
     starter_message: str
     state: NpcState
+    channel_active_hours: tuple[int, int] = (10, 23)
+    channel_style: str = ""
+    life_scene_tags: list[str] = field(default_factory=list)
+    photo_motifs: list[str] = field(default_factory=list)
+    image_tone: str = "gentle"
 
 
 @dataclass
@@ -83,7 +94,14 @@ class ChannelPost:
     author_npc_id: str
     emotion: str
     time_label: str
+    created_at: datetime
     content: str
+    content_type: str
+    asset_emoji: str
+    asset_label: str
+    asset_tone: str
+    image_url: str
+    image_prompt: str
     reactions: list[ReactionCounter]
     greet_label: str
     teaser: str
@@ -109,13 +127,79 @@ class ConversationStore:
     channel_posts: dict[str, ChannelPost] = field(default_factory=dict)
     unlocked_contacts: set[str] = field(default_factory=set)
     last_interaction_fit: dict[str, str] = field(default_factory=dict)
+    dynamic_channel_post_ids: set[str] = field(default_factory=set)
+    last_channel_refresh_slot: str = ""
+    generated_contact_ids: set[str] = field(default_factory=set)
+    frozen_channel_npc_ids: set[str] = field(default_factory=set)
 
 
 def _now_label() -> str:
     return datetime.now().strftime("%H:%M")
 
 
+def _channel_post_from_payload(payload: dict[str, Any]) -> ChannelPost:
+    return ChannelPost(
+        id=str(payload["id"]),
+        author_npc_id=str(payload["author_npc_id"]),
+        emotion=str(payload["emotion"]),
+        time_label=str(payload["time_label"]),
+        created_at=payload["created_at"],
+        content=str(payload["content"]),
+        content_type=str(payload.get("content_type", "text")),
+        asset_emoji=str(payload.get("asset_emoji", "")),
+        asset_label=str(payload.get("asset_label", "")),
+        asset_tone=str(payload.get("asset_tone", "")),
+        image_url=str(payload.get("image_url", "")),
+        image_prompt=str(payload.get("image_prompt", "")),
+        reactions=[
+            ReactionCounter(emoji=str(reaction["emoji"]), count=int(reaction["count"]))
+            for reaction in payload.get("reactions", [])
+        ],
+        greet_label=str(payload["greet_label"]),
+        teaser=str(payload["teaser"]),
+        unlock_npc_id=str(payload["unlock_npc_id"]) if payload.get("unlock_npc_id") else None,
+    )
+
+
+def _contact_profile_from_payload(payload: dict[str, Any]) -> ContactProfile:
+    state_payload = dict(payload["state"])
+    return ContactProfile(
+        id=str(payload["id"]),
+        name=str(payload["name"]),
+        role=str(payload["role"]),
+        mood=str(payload["mood"]),
+        unread=int(payload.get("unread", 0)),
+        relationship_stage=str(payload.get("relationship_stage", "Stage 1")),
+        last_message=str(payload.get("last_message", "")),
+        online_status=str(payload.get("online_status", "潜水")),
+        response_hint=str(payload.get("response_hint", "")),
+        trust=float(payload.get("trust", state_payload.get("trust", 0.2))),
+        likes=list(payload.get("likes", [])),
+        dislikes=list(payload.get("dislikes", [])),
+        allergies=list(payload.get("allergies", [])),
+        preferred_style=str(payload.get("preferred_style", "")),
+        system_prompt=str(payload.get("system_prompt", "")),
+        starter_message=str(payload.get("starter_message", "")),
+        state=NpcState(
+            trust=float(state_payload.get("trust", 0.2)),
+            value=float(state_payload.get("value", 0.3)),
+            availability=float(state_payload.get("availability", 0.2)),
+            dopamine=float(state_payload.get("dopamine", 0.3)),
+            cortisol=float(state_payload.get("cortisol", 0.3)),
+            oxytocin=float(state_payload.get("oxytocin", 0.2)),
+            serotonin=float(state_payload.get("serotonin", 0.4)),
+            fear_of_loss=float(state_payload.get("fear_of_loss", 0.1)),
+        ),
+        channel_active_hours=tuple(payload.get("channel_active_hours", (10, 23))),
+        channel_style=str(payload.get("channel_style", "")),
+        life_scene_tags=list(payload.get("life_scene_tags", [])),
+        photo_motifs=list(payload.get("photo_motifs", [])),
+        image_tone=str(payload.get("image_tone", "gentle")),
+    )
+
+
 def _seed_store() -> ConversationStore:
+    seed_now = datetime.now(timezone.utc)
     contacts = {
         "chenpi": ContactProfile(
             id="chenpi",
@@ -147,6 +231,11 @@ def _seed_store() -> ConversationStore:
                 serotonin=0.49,
                 fear_of_loss=0.16,
             ),
+            channel_active_hours=(19, 2),
+            channel_style="嘴硬心软，吐槽里带点护短",
+            life_scene_tags=["下班夜宵摊", "地铁站出口", "公司楼下抽风口"],
+            photo_motifs=["🍢", "🛵", "🥤"],
+            image_tone="chaotic",
         ),
         "linyue": ContactProfile(
             id="linyue",
@@ -178,6 +267,11 @@ def _seed_store() -> ConversationStore:
                 serotonin=0.45,
                 fear_of_loss=0.12,
             ),
+            channel_active_hours=(20, 24),
+            channel_style="克制地表达情绪，不会把话一次说满",
+            life_scene_tags=["下雨后的街口", "回家路上的窗边位", "深夜还亮着的小店"],
+            photo_motifs=["🌧", "🪟", "💙"],
+            image_tone="gentle",
         ),
         "zhouyuan": ContactProfile(
             id="zhouyuan",
@@ -209,6 +303,11 @@ def _seed_store() -> ConversationStore:
                 serotonin=0.53,
                 fear_of_loss=0.08,
             ),
+            channel_active_hours=(9, 22),
+            channel_style="白天像前辈，夜里会露出一点疲惫",
+            life_scene_tags=["会议室散场以后", "写字楼电梯口", "加班回家的路上"],
+            photo_motifs=["💼", "☕", "🌆"],
+            image_tone="steady",
         ),
         "tangning": ContactProfile(
             id="tangning",
@@ -240,6 +339,11 @@ def _seed_store() -> ConversationStore:
                 serotonin=0.42,
                 fear_of_loss=0.09,
             ),
+            channel_active_hours=(22, 3),
+            channel_style="舞台感和自我怀疑经常并存",
+            life_scene_tags=["散场后的后台", "凌晨还亮着的排练室", "返场以后空掉的舞台边"],
+            photo_motifs=["🎸", "🔥", "🎧"],
+            image_tone="electric",
         ),
         "suhe": ContactProfile(
             id="suhe",
@@ -271,6 +375,11 @@ def _seed_store() -> ConversationStore:
                 serotonin=0.48,
                 fear_of_loss=0.11,
             ),
+            channel_active_hours=(21, 1),
+            channel_style="轻声说话，但总能从细节里看见情绪",
+            life_scene_tags=["展览散场以后", "便利店门口的白光", "夜里风很轻的街角"],
+            photo_motifs=["📷", "🌙", "🖤"],
+            image_tone="moody",
         ),
     }
 
@@ -337,13 +446,29 @@ def _seed_store() -> ConversationStore:
         "suhe": [],
     }
 
+    generated_contact_ids: set[str] = set()
+    for payload in build_generated_npc_payloads():
+        generated_contact = _contact_profile_from_payload(payload)
+        contacts[generated_contact.id] = generated_contact
+        messages[generated_contact.id] = []
+        memories[generated_contact.id] = empty_memory_draft()
+        proactive_jobs[generated_contact.id] = []
+        generated_contact_ids.add(generated_contact.id)
+
     channel_posts = {
         "p1": ChannelPost(
             id="p1",
             author_npc_id="zhouyuan",
             emotion="💼",
             time_label="今天 18:20",
+            created_at=seed_now - timedelta(hours=5, minutes=40),
             content="有时候不是你能力不够，是你根本不知道这公司到底想要一个什么样的人。",
+            content_type="text",
+            asset_emoji="",
+            asset_label="",
+            asset_tone="",
+            image_url="",
+            image_prompt="",
             reactions=[
                 ReactionCounter(emoji="👍", count=18),
                 ReactionCounter(emoji="🫂", count=6),
@@ -357,7 +482,14 @@ def _seed_store() -> ConversationStore:
             author_npc_id="linyue",
             emotion="🌧",
             time_label="今天 21:05",
+            created_at=seed_now - timedelta(hours=2, minutes=55),
             content="雨夜最奇怪，明明什么都没发生，却总觉得自己像在等一个迟到很久的人。",
+            content_type="text",
+            asset_emoji="",
+            asset_label="",
+            asset_tone="",
+            image_url="",
+            image_prompt="",
             reactions=[
                 ReactionCounter(emoji="💙", count=12),
                 ReactionCounter(emoji="🌧", count=8),
@@ -370,7 +502,14 @@ def _seed_store() -> ConversationStore:
             author_npc_id="tangning",
             emotion="🎸",
             time_label="今晚 22:14",
+            created_at=seed_now - timedelta(hours=1, minutes=46),
             content="演完下台以后最吵的不是观众，是脑子里那句‘刚刚到底有没有唱准’。",
+            content_type="text",
+            asset_emoji="",
+            asset_label="",
+            asset_tone="",
+            image_url="",
+            image_prompt="",
             reactions=[
                 ReactionCounter(emoji="🔥", count=16),
                 ReactionCounter(emoji="🎧", count=9),
@@ -384,7 +523,14 @@ def _seed_store() -> ConversationStore:
             author_npc_id="suhe",
             emotion="📷",
             time_label="凌晨 00:16",
+            created_at=seed_now - timedelta(minutes=52),
             content="照片最诚实的地方，是它会把你故意忽略的那一块阴影留得特别清楚。",
+            content_type="image",
+            asset_emoji="📷",
+            asset_label="凌晨路灯下的阴影",
+            asset_tone="moody",
+            image_url="",
+            image_prompt="",
             reactions=[
                 ReactionCounter(emoji="📷", count=13),
                 ReactionCounter(emoji="🖤", count=5),
@@ -395,6 +541,16 @@ def _seed_store() -> ConversationStore:
         ),
     }
 
+    last_interaction_fit = {
+        "chenpi": "GOOD",
+        "linyue": "NEUTRAL",
+        "zhouyuan": "NEUTRAL",
+        "tangning": "NEUTRAL",
+        "suhe": "NEUTRAL",
+    }
+    for npc_id in contacts:
+        last_interaction_fit.setdefault(npc_id, "NEUTRAL")
+
     return ConversationStore(
         contacts=contacts,
         messages=messages,
@@ -402,13 +558,8 @@ def _seed_store() -> ConversationStore:
         proactive_jobs=proactive_jobs,
         channel_posts=channel_posts,
         unlocked_contacts={"chenpi", "linyue", "zhouyuan"},
-        last_interaction_fit={
-            "chenpi": "GOOD",
-            "linyue": "NEUTRAL",
-            "zhouyuan": "NEUTRAL",
-            "tangning": "NEUTRAL",
-            "suhe": "NEUTRAL",
-        },
+        last_interaction_fit=last_interaction_fit,
+        generated_contact_ids=generated_contact_ids,
     )
 
 
@@ -500,6 +651,8 @@ async def aappend_message(
     asset_emoji: str = "",
     asset_label: str = "",
     asset_tone: str = "",
+    image_url: str = "",
+    image_prompt: str = "",
 ) -> ChatMessage:
     await _ensure_seeded(npc_id)
     message = await append_message_record(
@@ -512,6 +665,8 @@ async def aappend_message(
         asset_emoji=asset_emoji,
         asset_label=asset_label,
         asset_tone=asset_tone,
+        image_url=image_url,
+        image_prompt=image_prompt,
         count_as_unread=count_as_unread,
     )
     return ChatMessage(**message)
@@ -739,6 +894,152 @@ def unlocked_contacts_count() -> int:
     return len(STORE.unlocked_contacts)
 
 
+def generated_contacts_count() -> int:
+    return len(STORE.generated_contact_ids)
+
+
+def frozen_channel_npcs_count() -> int:
+    return len(STORE.frozen_channel_npc_ids)
+
+
+def total_channel_posts_count() -> int:
+    return len(list_channel_posts())
+
+
+def _contact_to_agent_payload(contact: ContactProfile) -> dict[str, Any]:
+    return {
+        "id": contact.id,
+        "name": contact.name,
+        "role": contact.role,
+        "mood": contact.mood,
+        "response_hint": contact.response_hint,
+        "preferred_style": contact.preferred_style,
+        "state": _seed_state_dict(contact),
+        "channel_active_hours": contact.channel_active_hours,
+        "channel_style": contact.channel_style,
+        "life_scene_tags": list(contact.life_scene_tags),
+        "photo_motifs": list(contact.photo_motifs),
+        "image_tone": contact.image_tone,
+    }
+
+
+def _refresh_npc_agent_channel_posts() -> None:
+    slot_key = channel_slot_key()
+    if STORE.last_channel_refresh_slot == slot_key:
+        return
+
+    payloads = build_dynamic_channel_post_payloads(
+        (
+            _contact_to_agent_payload(contact)
+            for contact in STORE.contacts.values()
+            if contact.id not in STORE.frozen_channel_npc_ids
+        ),
+        unlocked_contact_ids=set(STORE.unlocked_contacts),
+        slot_key=slot_key,
+    )
+
+    for payload in payloads:
+        post = _channel_post_from_payload(payload)
+        STORE.channel_posts[post.id] = post
+        STORE.dynamic_channel_post_ids.add(post.id)
+
+    _prune_dynamic_channel_posts(max_posts=10)
+    STORE.last_channel_refresh_slot = slot_key
+
+
+def _prune_dynamic_channel_posts(*, max_posts: int) -> None:
+    dynamic_posts = [
+        STORE.channel_posts[post_id]
+        for post_id in STORE.dynamic_channel_post_ids
+        if post_id in STORE.channel_posts
+    ]
+    dynamic_posts.sort(key=lambda post: post.created_at, reverse=True)
+
+    keep_ids = {post.id for post in dynamic_posts[:max_posts]}
+    for post in dynamic_posts[max_posts:]:
+        STORE.channel_posts.pop(post.id, None)
+        STORE.dynamic_channel_post_ids.discard(post.id)
+
+
+def _next_generated_contact_id() -> str:
+    max_suffix = 40
+    for npc_id in STORE.generated_contact_ids:
+        if not npc_id.startswith("npcgen_"):
+            continue
+        try:
+            max_suffix = max(max_suffix, int(npc_id.split("_", 1)[1]))
+        except ValueError:
+            continue
+    return f"npcgen_{max_suffix + 1}"
+
+
+def generate_admin_npcs(count: int) -> list[ContactProfile]:
+    created: list[ContactProfile] = []
+    base_seed = len(STORE.contacts) * 17 + len(STORE.generated_contact_ids) * 29
+
+    for index in range(max(1, count)):
+        npc_id = _next_generated_contact_id()
+        payload = build_generated_npc_payload(seed=base_seed + index + 1, npc_id=npc_id)
+        contact = _contact_profile_from_payload(payload)
+        STORE.contacts[contact.id] = contact
+        STORE.messages[contact.id] = []
+        STORE.memories[contact.id] = empty_memory_draft()
+        STORE.proactive_jobs[contact.id] = []
+        STORE.generated_contact_ids.add(contact.id)
+        STORE.last_interaction_fit.setdefault(contact.id, "NEUTRAL")
+        created.append(contact)
+
+    STORE.last_channel_refresh_slot = ""
+    return created
+
+
+def set_channel_npc_frozen(npc_id: str, frozen: bool) -> ContactProfile:
+    contact = STORE.contacts.get(npc_id)
+    if not contact:
+        raise KeyError(npc_id)
+
+    if frozen:
+        STORE.frozen_channel_npc_ids.add(npc_id)
+    else:
+        STORE.frozen_channel_npc_ids.discard(npc_id)
+
+    STORE.last_channel_refresh_slot = ""
+    return contact
+
+
+def refresh_admin_channel_posts() -> list[ChannelPostResponse]:
+    for post_id in list(STORE.dynamic_channel_post_ids):
+        STORE.channel_posts.pop(post_id, None)
+    STORE.dynamic_channel_post_ids.clear()
+    STORE.last_channel_refresh_slot = ""
+    return list_channel_posts()
+
+
+def list_admin_npc_rows() -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for contact in sorted(STORE.contacts.values(), key=lambda item: (item.id not in STORE.unlocked_contacts, item.name)):
+        rows.append(
+            {
+                "id": contact.id,
+                "name": contact.name,
+                "role": contact.role,
+                "mood": contact.mood,
+                "trust": round(contact.state.trust, 3),
+                "online_status": contact.online_status,
+                "last_message": contact.last_message,
+                "response_hint": contact.response_hint,
+                "preferred_style": contact.preferred_style,
+                "channel_style": contact.channel_style,
+                "active_hours": f"{contact.channel_active_hours[0]:02d}:00 - {contact.channel_active_hours[1]:02d}:00",
+                "is_unlocked": contact.id in STORE.unlocked_contacts,
+                "is_generated": contact.id in STORE.generated_contact_ids,
+                "is_channel_frozen": contact.id in STORE.frozen_channel_npc_ids,
+                "channel_post_count": sum(1 for post in STORE.channel_posts.values() if post.author_npc_id == contact.id),
+            }
+        )
+    return rows
+
+
 def get_session(npc_id: str) -> Optional[ChatSessionResponse]:
     if npc_id not in STORE.unlocked_contacts:
         return None
@@ -779,6 +1080,8 @@ def append_message(
     asset_emoji: str = "",
     asset_label: str = "",
     asset_tone: str = "",
+    image_url: str = "",
+    image_prompt: str = "",
 ) -> ChatMessage:
     message = {
         "id": uuid4().hex,
@@ -790,12 +1093,14 @@ def append_message(
         "asset_emoji": asset_emoji,
         "asset_label": asset_label,
         "asset_tone": asset_tone,
+        "image_url": image_url,
+        "image_prompt": image_prompt,
     }
     STORE.messages.setdefault(npc_id, []).append(message)
 
     if sender in {"npc", "user"}:
         contact = STORE.contacts[npc_id]
-        contact.last_message = text if content_type == "text" else f"[表情包] {asset_label or asset_emoji or '图片消息'}"
+        contact.last_message = text if content_type == "text" else f"[图片] {asset_label or asset_emoji or '图片消息'}"
         if sender == "npc":
             if count_as_unread:
                 contact.unread += 1
@@ -828,7 +1133,9 @@ def apply_state(npc_id: str, delta: dict[str, float]) -> StateSnapshot:
 
 
 def list_channel_posts() -> list[ChannelPostResponse]:
-    return [_to_channel_post_response(post) for post in STORE.channel_posts.values()]
+    _refresh_npc_agent_channel_posts()
+    posts = sorted(STORE.channel_posts.values(), key=lambda post: post.created_at, reverse=True)
+    return [_to_channel_post_response(post) for post in posts]
 
 
 def add_channel_reaction(post_id: str, emoji: str) -> Optional[ChannelPostResponse]:
@@ -1158,7 +1465,14 @@ def _to_channel_post_response(post: ChannelPost) -> ChannelPostResponse:
         author_npc_id=author.id,
         emotion=post.emotion,
         time=post.time_label,
+        created_at=post.created_at.isoformat(),
         content=post.content,
+        content_type=post.content_type,
+        asset_emoji=post.asset_emoji,
+        asset_label=post.asset_label,
+        asset_tone=post.asset_tone,
+        image_url=post.image_url,
+        image_prompt=post.image_prompt,
         teaser=post.teaser,
         reactions=[ChannelReaction(emoji=item.emoji, count=item.count) for item in post.reactions],
         unlock_npc_id=unlock_target,

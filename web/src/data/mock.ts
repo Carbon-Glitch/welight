@@ -24,6 +24,8 @@ export type Message = {
   asset_emoji?: string;
   asset_label?: string;
   asset_tone?: string;
+  image_url?: string;
+  image_prompt?: string;
 };
 
 export type SessionState = {
@@ -99,7 +101,14 @@ export type ChannelPost = {
   authorNpcId: string;
   emotion: string;
   time: string;
+  createdAt?: string;
   content: string;
+  contentType?: "text" | "image";
+  assetEmoji?: string;
+  assetLabel?: string;
+  assetTone?: string;
+  imageUrl?: string;
+  imagePrompt?: string;
   teaser: string;
   greetLabel: string;
   unlockNpcId?: string;
@@ -376,6 +385,10 @@ const channelPostSeed: SeedChannelPost[] = [
     authorNpcId: "suhe",
     emotion: "📷",
     time: "凌晨 00:16",
+    contentType: "image",
+    assetEmoji: "📷",
+    assetLabel: "凌晨路灯下的阴影",
+    assetTone: "moody",
     content: "照片最诚实的地方，是它会把你故意忽略的那一块阴影留得特别清楚。",
     teaser: "聊细节观察，比夸好看更有效",
     baseGreetLabel: "打个招呼，解锁联系人",

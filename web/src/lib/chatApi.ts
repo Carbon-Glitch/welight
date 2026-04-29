@@ -674,7 +674,11 @@ function mapContact(contact: ApiContact): Contact {
 function mapSession(session: ApiChatSession): ChatSession {
   return {
     contact: mapContact(session.contact),
-    messages: session.messages,
+    messages: session.messages.map((message) => ({
+      ...message,
+      image_url: message.image_url ?? "",
+      image_prompt: message.image_prompt ?? ""
+    })),
     state: session.state,
     memory: session.memory,
     proactive: session.proactive,

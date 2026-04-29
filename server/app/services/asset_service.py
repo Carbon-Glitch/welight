@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from typing import Optional
+from typing import Mapping, Optional
 
 from app.schemas.chat import InteractionFit, ResponseMode
+from app.services.chat_store import ContactProfile
 
 
 IMAGE_ASSETS: dict[str, dict[str, str]] = {
@@ -73,3 +74,35 @@ def maybe_build_image_message(
         return IMAGE_ASSETS["suhe_night_frame"]
 
     return None
+
+
+def build_generated_image_prompt(
+    *,
+    contact: ContactProfile,
+    descriptor: Mapping[str, str],
+    reply_text: str,
+) -> str:
+    likes = "、".join(contact.likes[:3]) if contact.likes else "自然生活细节"
+    motifs = "、".join(contact.photo_motifs[:3]) if contact.photo_motifs else descriptor.get("asset_label", "日常一瞬")
+    scene_tags = "、".join(contact.life_scene_tags[:2]) if contact.life_scene_tags else "真实生活场景"
+    reply_excerpt = _reply_excerpt(reply_text)
+    tone = descriptor.get("asset_tone", "gentle")
+    label = descriptor.get("asset_label", "聊天里随手发来的一张照片")
+
+    return (
+        f"Generate a realistic candid smartphone photo that feels like a private chat image sent by an adult named "
+        f"{contact.name}, who works as {contact.role}. The mood should feel {tone}, warm, lived-in, and personal. "
+        f"The main visual idea is {label}. Use everyday details connected to {likes}. "
+        f"Scene references: {scene_tags}. Visual motifs: {motifs}. "
+        f"Match the emotional context of this chat reply: {reply_excerpt}. "
+        "The image should look like a genuine phone snapshot from real life, with natural lighting, slight imperfection, "
+        "no collage, no split panels, no app UI, no captions, no text overlay, and no watermark. "
+        "Keep it safe for work, emotionally expressive, and clearly depict only adults."
+    )
+
+
+def _reply_excerpt(reply_text: str) -> str:
+    cleaned = " ".join(reply_text.split())
+    if not cleaned:
+        return "a soft, natural continuation of the conversation"
+    return cleaned[:180]

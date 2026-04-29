@@ -39,6 +39,8 @@ class ChatMessage(BaseModel):
     asset_emoji: str = ""
     asset_label: str = ""
     asset_tone: str = ""
+    image_url: str = ""
+    image_prompt: str = ""
 
 
 class StateSnapshot(BaseModel):

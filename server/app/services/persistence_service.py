@@ -109,6 +109,8 @@ async def append_message_record(
     asset_emoji: str,
     asset_label: str,
     asset_tone: str,
+    image_url: str,
+    image_prompt: str,
     count_as_unread: bool,
 ) -> dict[str, Any]:
     factory = _session_factory()
@@ -126,6 +128,8 @@ async def append_message_record(
                 "asset_emoji": asset_emoji,
                 "asset_label": asset_label,
                 "asset_tone": asset_tone,
+                "image_url": image_url,
+                "image_prompt": image_prompt,
             },
         )
         session.add(message)
@@ -203,7 +207,7 @@ async def last_visible_message_preview(npc_id: str) -> str:
             return ""
         if record.content_type == "image":
             label = str(record.metadata_json.get("asset_label", "") if record.metadata_json else "")
-            return f"[表情包] {label or '图片消息'}"
+            return f"[图片] {label or '图片消息'}"
         return record.text
 
 
@@ -406,6 +410,8 @@ async def _ensure_npc_seeded_with_session(
                         "asset_emoji": seed.get("asset_emoji", ""),
                         "asset_label": seed.get("asset_label", ""),
                         "asset_tone": seed.get("asset_tone", ""),
+                        "image_url": seed.get("image_url", ""),
+                        "image_prompt": seed.get("image_prompt", ""),
                     },
                 )
             )
@@ -425,5 +431,7 @@ def _message_to_dict(message: ConversationMessage) -> dict[str, Any]:
         "asset_emoji": str(metadata.get("asset_emoji", "")),
         "asset_label": str(metadata.get("asset_label", "")),
         "asset_tone": str(metadata.get("asset_tone", "")),
+        "image_url": str(metadata.get("image_url", "")),
+        "image_prompt": str(metadata.get("image_prompt", "")),
         "status": message.status,
     }

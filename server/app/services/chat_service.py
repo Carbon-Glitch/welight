@@ -9,11 +9,12 @@ from app.schemas.chat import (
     ChatSessionResponse,
     InteractionFit,
     ReferralUnlockResponse,
+    ResponseMode,
     ResponseProfileSnapshot,
     SafetyAssessment,
     SendMessageResponse,
 )
-from app.services.asset_service import maybe_build_image_message
+from app.services.asset_service import build_generated_image_prompt, maybe_build_image_message
 from app.services.chat_store import (
     ContactProfile,
     aappend_message,
@@ -258,10 +259,12 @@ async def _finalize_turn(
 
     for reply_message in reply_messages:
         await aappend_message(npc_id, "npc", reply_message)
-    image_message = maybe_build_image_message(
+    image_message = await _build_image_message_payload(
+        contact=contact,
         npc_id=contact.id,
         interaction_fit=interaction_fit,
         response_mode=response_profile.mode,
+        reply_text=reply_text,
     )
     if image_message:
         await aappend_message(
@@ -273,6 +276,8 @@ async def _finalize_turn(
             asset_emoji=image_message["asset_emoji"],
             asset_label=image_message["asset_label"],
             asset_tone=image_message["asset_tone"],
+            image_url=image_message.get("image_url", ""),
+            image_prompt=image_message.get("image_prompt", ""),
         )
     feedback_text = feedback_text_for(contact.name, interaction_fit)
     await _refresh_memory_if_needed(npc_id)
@@ -354,6 +359,40 @@ def _memory_snapshot_line(memory) -> str:
         return "暂无稳定记忆摘要。"
     fact_line = "；".join(memory.user_facts[:2]) if memory.user_facts else "暂无关键事实"
     return f"{memory.summary} 关键点：{fact_line}"
+
+
+async def _build_image_message_payload(
+    *,
+    contact: ContactProfile,
+    npc_id: str,
+    interaction_fit: InteractionFit,
+    response_mode: ResponseMode,
+    reply_text: str,
+) -> Optional[dict[str, str]]:
+    descriptor = maybe_build_image_message(
+        npc_id=npc_id,
+        interaction_fit=interaction_fit,
+        response_mode=response_mode,
+    )
+    if not descriptor:
+        return None
+
+    payload = dict(descriptor)
+    prompt = build_generated_image_prompt(contact=contact, descriptor=descriptor, reply_text=reply_text)
+    payload["image_prompt"] = prompt
+
+    try:
+        image_result = grok_client.generate_image(prompt=prompt)
+    except RuntimeError:
+        return payload
+
+    image_url = image_result.get("image_url", "").strip()
+    if image_url:
+        payload["image_url"] = image_url
+    revised_prompt = image_result.get("image_prompt", "").strip()
+    if revised_prompt:
+        payload["image_prompt"] = revised_prompt
+    return payload
 
 
 async def _refresh_memory_if_needed(npc_id: str) -> None:

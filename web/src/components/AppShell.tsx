@@ -5,7 +5,8 @@ const primaryNavigation = [
   { to: "/chat", label: "消息", icon: "◔" },
   { to: "/contacts", label: "通讯录", icon: "◎" },
   { to: "/moments", label: "朋友圈", icon: "◌" },
-  { to: "/channel", label: "广场", icon: "▣" }
+  { to: "/channel", label: "广场", icon: "▣" },
+  { to: "/studio", label: "控制台", icon: "⌘" }
 ];
 
 export function AppShell() {

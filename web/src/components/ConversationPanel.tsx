@@ -446,13 +446,28 @@ export function ConversationPanel({ isProfileOpen = false, onOpenProfile }: Conv
               <div className="message-avatar npc">{getContactAvatar(activeContact.id, activeContact.mood)}</div>
             ) : null}
             {isImageMessage(message) ? (
-              <div className={imageToneClass(message)}>
-                <div className="message-image-emoji">{message.asset_emoji || "🖼️"}</div>
-                <div className="message-image-meta">
-                  <strong>{message.asset_label || "图片消息"}</strong>
-                  <span>{message.time}</span>
+              message.image_url ? (
+                <div className={`${imageToneClass(message)} message-photo-card`}>
+                  <img
+                    className="message-photo"
+                    src={message.image_url}
+                    alt={message.asset_label || message.image_prompt || "聊天图片"}
+                    loading="lazy"
+                  />
+                  <div className="message-image-meta">
+                    <strong>{message.asset_label || "图片消息"}</strong>
+                    <span>{message.time}</span>
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div className={imageToneClass(message)}>
+                  <div className="message-image-emoji">{message.asset_emoji || "🖼️"}</div>
+                  <div className="message-image-meta">
+                    <strong>{message.asset_label || "图片消息"}</strong>
+                    <span>{message.time}</span>
+                  </div>
+                </div>
+              )
             ) : (
               <div className="message-bubble">
                 <p
