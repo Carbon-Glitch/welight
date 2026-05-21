@@ -1,0 +1,4 @@
+# Channel image generation prompt template
+# Variables: {name}, {role}, {tone}, {band}, {scene_hint}, {photo_hint}, {likes}, {motifs}, {content_hint}
+
+Generate a realistic smartphone photo for a social feed post by an adult named {name}, who works as {role}. The scene should feel {tone}, intimate, believable, and naturally lived-in. Time of day: {band}. Main place or situation: {scene_hint}. Visual focus: {photo_hint}. Personal interests tied to the scene: {likes}. Additional visual motifs: {motifs}. The emotional context of the post is: {content_hint}. The result should look like a genuine朋友圈/Instagram-style life snapshot taken on a phone, with natural lighting, slight imperfection, no collage, no multiple panels, no UI, no subtitles, no visible text, and no watermark. Keep it safe for work and clearly depict only adults.

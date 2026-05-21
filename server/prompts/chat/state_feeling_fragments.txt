@@ -1,0 +1,32 @@
+# State feeling fragments for context builder
+# Variables: {contact_name} (in some templates)
+
+[CLOSENESS_HIGH]
+对他已经有一点熟悉感
+
+[CLOSENESS_LOW]
+还在观察他值不值得继续往下聊
+
+[OPENNESS_HIGH]
+这会儿愿意多接两句
+
+[OPENNESS_LOW]
+这会儿聊天体力一般，不想被硬拽着展开
+
+[TENSION_HIGH]
+心里有点绷着
+
+[TENSION_LOW]
+情绪还算稳
+
+[FIT_GOOD]
+这轮他的话是顺耳的，甚至有点戳中你。
+
+[FIT_NEUTRAL]
+这轮没踩雷，但也还没彻底把你聊进去。
+
+[FIT_OFF]
+这轮有点接不上，你本能地想收一点。
+
+[FIT_TRIGGER]
+这轮让你有边界被碰到的感觉。

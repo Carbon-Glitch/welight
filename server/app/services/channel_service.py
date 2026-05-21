@@ -1,32 +1,34 @@
 from __future__ import annotations
 
-from fastapi import HTTPException
-
-from app.schemas.channel import ChannelGreetResponse, ChannelPostResponse
-from app.services.chat_store import add_channel_reaction, agreet_contact_from_post, list_channel_posts
-
-
-def read_channel_posts() -> list[ChannelPostResponse]:
-    return list_channel_posts()
+from app.schemas.channel import ChannelGreetResponse, ChannelPostCreateRequest, ChannelPostResponse
+from app.services.character_runtime import add_comment_to_channel_post, greet_from_channel_post, react_to_channel_post
+from app.services.channel_feed_service import list_channel_feed
+from app.services.channel_user_post_service import create_user_channel_post, list_user_channel_posts
 
 
-def react_to_post(post_id: str, emoji: str) -> ChannelPostResponse:
-    post = add_channel_reaction(post_id, emoji)
-    if not post:
-        raise HTTPException(status_code=404, detail="Channel post not found.")
-    return post
+async def read_channel_posts() -> list[ChannelPostResponse]:
+    return await list_channel_feed()
+
+
+def read_runtime_channel_posts() -> list[ChannelPostResponse]:
+    return []
+
+
+async def create_user_post(payload: ChannelPostCreateRequest) -> ChannelPostResponse:
+    return await create_user_channel_post(payload)
+
+
+async def list_user_posts() -> list[ChannelPostResponse]:
+    return await list_user_channel_posts()
+
+
+async def react_to_post(post_id: str, emoji: str) -> ChannelPostResponse:
+    return await react_to_channel_post(post_id, emoji)
+
+
+async def comment_on_post(post_id: str, content: str, reply_to_comment_id: str = "") -> ChannelPostResponse:
+    return await add_comment_to_channel_post(post_id, content, reply_to_comment_id=reply_to_comment_id)
 
 
 async def greet_from_post(post_id: str) -> ChannelGreetResponse:
-    result = await agreet_contact_from_post(post_id)
-    if not result:
-        raise HTTPException(status_code=404, detail="Channel post not found.")
-
-    post, contact, unlocked_now, welcome_message = result
-    return ChannelGreetResponse(
-        post=post,
-        contact=contact,
-        unlocked_now=unlocked_now,
-        redirect_to=f"/chat/{contact.id}",
-        welcome_message=welcome_message,
-    )
+    return await greet_from_channel_post(post_id)

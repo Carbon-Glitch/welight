@@ -1,6 +1,7 @@
-import { ChannelPost } from "../data/mock";
+import type { ChannelPost } from "./types";
+import { getApiBaseUrl } from "./apiBase";
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000/api";
+const API_BASE_URL = getApiBaseUrl();
 
 export type AdminNpcRow = {
   id: string;
@@ -35,6 +36,21 @@ export type AdminDashboard = {
   recentPosts: ChannelPost[];
 };
 
+export type ModelConfig = {
+  chatAgentMode: string;
+  chatProvider: string;
+  chatModel: string;
+  summaryProvider: string;
+  summaryModel: string;
+  backendModel: string;
+  imageProvider: string;
+  imageModel: string;
+  doubaoApiKey: string;
+  xaiApiKey: string;
+  minimaxApiKey: string;
+  openrouterApiKey: string;
+};
+
 type ApiAdminNpcRow = {
   id: string;
   name: string;
@@ -66,6 +82,21 @@ type ApiAdminDashboard = {
   overview: ApiAdminOverview;
   npcs: ApiAdminNpcRow[];
   recent_posts: ApiChannelPost[];
+};
+
+type ApiModelConfig = {
+  chat_agent_mode: string;
+  chat_provider: string;
+  chat_model: string;
+  summary_provider: string;
+  summary_model: string;
+  backend_model: string;
+  image_provider: string;
+  image_model: string;
+  doubao_api_key: string;
+  xai_api_key: string;
+  minimax_api_key: string;
+  openrouter_api_key: string;
 };
 
 type ApiChannelPost = {
@@ -211,6 +242,67 @@ function mapAdminNpcRow(row: ApiAdminNpcRow): AdminNpcRow {
     isGenerated: row.is_generated,
     isChannelFrozen: row.is_channel_frozen,
     channelPostCount: row.channel_post_count
+  };
+}
+
+export async function fetchModelConfig(): Promise<ModelConfig> {
+  const response = await fetch(`${API_BASE_URL}/admin/model-config`);
+  if (!response.ok) {
+    throw new Error(`Model config request failed: ${response.status}`);
+  }
+  const payload = (await response.json()) as ApiModelConfig;
+  return {
+    chatAgentMode: payload.chat_agent_mode,
+    chatProvider: payload.chat_provider,
+    chatModel: payload.chat_model,
+    summaryProvider: payload.summary_provider,
+    summaryModel: payload.summary_model,
+    backendModel: payload.backend_model,
+    imageProvider: payload.image_provider,
+    imageModel: payload.image_model,
+    doubaoApiKey: payload.doubao_api_key,
+    xaiApiKey: payload.xai_api_key,
+    minimaxApiKey: payload.minimax_api_key,
+    openrouterApiKey: payload.openrouter_api_key,
+  };
+}
+
+export async function updateModelConfig(config: Partial<ModelConfig>): Promise<ModelConfig> {
+  const response = await fetch(`${API_BASE_URL}/admin/model-config`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      chat_agent_mode: config.chatAgentMode,
+      chat_provider: config.chatProvider,
+      chat_model: config.chatModel,
+      summary_provider: config.summaryProvider,
+      summary_model: config.summaryModel,
+      backend_model: config.backendModel,
+      image_provider: config.imageProvider,
+      image_model: config.imageModel,
+      doubao_api_key: config.doubaoApiKey,
+      xai_api_key: config.xaiApiKey,
+      minimax_api_key: config.minimaxApiKey,
+      openrouter_api_key: config.openrouterApiKey,
+    }),
+  });
+  if (!response.ok) {
+    throw new Error(`Model config save failed: ${response.status}`);
+  }
+  const payload = (await response.json()) as ApiModelConfig;
+  return {
+    chatAgentMode: payload.chat_agent_mode,
+    chatProvider: payload.chat_provider,
+    chatModel: payload.chat_model,
+    summaryProvider: payload.summary_provider,
+    summaryModel: payload.summary_model,
+    backendModel: payload.backend_model,
+    imageProvider: payload.image_provider,
+    imageModel: payload.image_model,
+    doubaoApiKey: payload.doubao_api_key,
+    xaiApiKey: payload.xai_api_key,
+    minimaxApiKey: payload.minimax_api_key,
+    openrouterApiKey: payload.openrouter_api_key,
   };
 }
 

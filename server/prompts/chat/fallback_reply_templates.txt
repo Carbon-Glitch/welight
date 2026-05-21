@@ -1,0 +1,27 @@
+# Fallback reply templates
+# Variables: {topic}
+# Sections by interaction_fit and condition
+
+[UNFAMILIAR]
+{topic} 这块我其实不太懂，也没想装懂。
+
+你要不换个我更熟一点的说法？
+
+[GOOD]
+这样讲就对了。
+
+把重点说清楚，我可以认真给你一点建议。
+
+[GOOD_EXPERTISE]
+这个我倒是懂一点。
+
+你先把最卡的那一段说出来，我再顺着接。
+
+[OFF]
+这件事先别这么聊，容易跑偏。
+
+[TRIGGER]
+你这句有点过了，我现在不想接。
+
+[DEFAULT]
+我看到了。你可以再说具体一点，我才知道该怎么回你。

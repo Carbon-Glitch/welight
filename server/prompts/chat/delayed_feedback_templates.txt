@@ -1,0 +1,11 @@
+# Delayed feedback text templates
+# Variables: {contact_name}, {response_mode}, {interaction_fit}
+
+[IGNORE]
+{contact_name} 明显在抽离这轮对话，不会立刻回复，甚至可能直接不回。
+
+[OFF]
+{contact_name} 没被这轮话题带进去，回复会晚一些，也会更冷一点。
+
+[DEFAULT]
+{contact_name} 这会儿没有立刻接话，更像真人聊天里先晾一下再回。

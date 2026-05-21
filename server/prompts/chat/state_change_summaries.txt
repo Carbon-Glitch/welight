@@ -1,0 +1,14 @@
+# State change summary templates
+# Variables: none (static text per condition)
+
+[GOOD]
+这轮互动明显升温。
+
+[TENSION]
+这轮互动明显拉高了防备和张力。
+
+[DECLINE]
+这轮互动让关系稍微往后退了一点。
+
+[DEFAULT]
+这轮互动整体保持平稳。

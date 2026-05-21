@@ -1,0 +1,18 @@
+# Channel post copy templates by time band
+# Variables: {contact_name}, {role}, {scene}, {thought}
+
+[MORNING]
+早上经过{scene}的时候，突然觉得一天的状态往往在第一眼就已经露出来了。
+{scene}这种时刻很神奇，明明只是开始，但{thought}已经先浮上来了。
+
+[AFTERNOON]
+下午卡在{scene}里太久，人会开始分不清是空气闷，还是自己先闷了。
+在{scene}待了一会儿，才发现真正消耗人的往往不是事，是那种一直没说破的拧巴。
+
+[EVENING]
+{scene}结束以后，脑子反而比白天更吵。最难消化的通常不是事，是{thought}。
+今天作为{role}最累的瞬间，不是在忙，而是在{scene}以后还得把表情收好。
+
+[NIGHT]
+夜里路过{scene}的时候，会误以为自己已经想明白了，其实只是风比较会骗人。
+{contact_name} 现在这个点还醒着，多半不是因为精神，是{thought}还没安静下来。

@@ -21,6 +21,7 @@ from app.services.chat_runtime_types import PreparedReplyRequest
 from app.services.context_builder import build_single_agent_system_prompt
 from app.services.prompt_loader import load_prompt
 from app.services.structured_output import build_json_schema_response_format
+from app.services.time_context import format_time_context
 
 
 SINGLE_AGENT_ITEM_CLASSES = ["text", "image", "red_packet", "sticker", "moment"]
@@ -113,7 +114,7 @@ def build_single_agent_preview(
                 "role": "user" if msg.sender == "user" else "assistant",
                 "sender_label": label,
                 "content": content,
-                "time": msg.time,
+                "time": format_time_context(msg.created_at, display_time=msg.time),
             }
         )
 

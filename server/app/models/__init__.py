@@ -1,10 +1,37 @@
 from app.models.base import Base
-from app.models.records import ConversationMessage, NpcStateRecord, ScheduledJob, UserSession
+from app.models.records import (
+    AnalyticsEventRecord,
+    ConversationMessage,
+    NpcDefinitionRecord,
+    NpcFeedPostRecord,
+    NpcSecretLayerRecord,
+    NpcSocialEdgeRecord,
+    RedPacketClaimRecord,
+    RecommendationLogRecord,
+    ScheduledNpcActionRecord,
+    ShakeLogRecord,
+    SocialEventRecord,
+    TopicAnchorRecord,
+    UserNpcMemoryRecord,
+    UserNpcRelationshipRecord,
+    UserSession,
+)
 
 __all__ = [
     "Base",
     "ConversationMessage",
-    "NpcStateRecord",
-    "ScheduledJob",
+    "ScheduledNpcActionRecord",
+    "RecommendationLogRecord",
+    "ShakeLogRecord",
+    "SocialEventRecord",
+    "TopicAnchorRecord",
+    "AnalyticsEventRecord",
+    "NpcFeedPostRecord",
+    "NpcDefinitionRecord",
+    "NpcSecretLayerRecord",
+    "NpcSocialEdgeRecord",
+    "RedPacketClaimRecord",
+    "UserNpcRelationshipRecord",
+    "UserNpcMemoryRecord",
     "UserSession",
 ]

@@ -1,100 +1,124 @@
 from __future__ import annotations
 
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
 
 
 SenderType = Literal["npc", "user", "system"]
-ContentType = Literal["text", "image"]
-InteractionFit = Literal["GOOD", "NEUTRAL", "OFF", "TRIGGER"]
+ContentType = Literal["text", "image", "sticker", "red_packet", "contact_card", "shared_post", "system_signal"]
 SafetyStatus = Literal["clear", "soft_block", "block"]
 SafetyCategory = Literal["none", "self_harm", "financial", "meetup", "off_platform", "explicit", "minor"]
-ResponseMode = Literal["NORMAL", "COLD", "BURST", "IGNORE"]
-AgentState = Literal["ENGAGED", "OPEN", "GUARDED", "WITHDRAWN"]
-DeliveryMode = Literal["immediate", "delayed", "silent"]
+
+class StateChangeSnapshot(BaseModel):
+    summary: str = ""
 
 
 class ContactSummary(BaseModel):
     id: str
     name: str
     role: str
-    mood: str
+    mood: str = ""
     avatar_url: str = ""
-    unread: int
-    relationship_stage: str
-    last_message: str
-    online_status: str
-    response_hint: str
-    trust: float
+    unread: int = Field(ge=0)
+    relationship_label: str = ""
+    relationship_stage_code: str = ""
+    relationship_stage: str = ""
+    last_message: str = ""
+    online_status: str = ""
+    response_hint: str = ""
+    trust: float = 0.0
+    affinity: float = 0.0
+    tension: float = 0.0
+    mystery: float = 0.0
 
 
 class ChatMessage(BaseModel):
     id: str
     sender: SenderType
+    content_type: ContentType = "text"
     text: str = ""
     time: str
     created_at: str = ""
-    content_type: ContentType = "text"
+    visible_to_npc: bool = True
+    payload: dict[str, Any] = Field(default_factory=dict)
     asset_id: str = ""
     asset_emoji: str = ""
     asset_label: str = ""
     asset_tone: str = ""
     image_url: str = ""
     image_prompt: str = ""
+    delivery_status: str = "sent"
+    read_at: str = ""
+    state_changes: Optional[StateChangeSnapshot] = None
 
 
-class StateSnapshot(BaseModel):
-    trust: float = Field(ge=0.0, le=1.0)
-    value: float = Field(ge=0.0, le=1.0)
-    availability: float = Field(ge=0.0, le=1.0)
-    dopamine: float = Field(ge=0.0, le=1.0)
-    cortisol: float = Field(ge=0.0, le=1.0)
-    oxytocin: float = Field(ge=0.0, le=1.0)
-    serotonin: float = Field(ge=0.0, le=1.0)
-    fear_of_loss: float = Field(ge=0.0, le=1.0)
+class RelationshipSnapshot(BaseModel):
+    stage_code: str
+    stage_label: str
+    trust: float = 0.0
+    affinity: float = 0.0
+    tension: float = 0.0
+    mystery: float = 0.0
+    summary: str
+    last_breakpoint_summary: str = ""
+    last_breakpoint_at: str = ""
+    last_visible_status: str = ""
 
 
 class MemorySnapshot(BaseModel):
+    summary: str = ""
+    ta_perception: str = ""
+    memory_entries: list[str] = Field(default_factory=list)
+    refresh_source_turn: int = Field(default=0, ge=0)
+    updated_at: str = ""
+
+
+class SecretStateSnapshot(BaseModel):
+    active_hints: list[str] = Field(default_factory=list)
+    revealed_secrets: list[str] = Field(default_factory=list)
+
+
+class UserProfileSnapshot(BaseModel):
+    nickname: str = ""
+    gender: str = ""
+    red_packet_balance: float = Field(default=888888.0, ge=0)
+
+
+class VisibleSignalSnapshot(BaseModel):
+    id: str
+    source: str
     summary: str
-    user_facts: list[str]
-    relationship_note: str
-    impression_tags: list[str]
-    updated_at: str
-    turns_since_refresh: int = Field(ge=0)
-    rounds_until_refresh: int = Field(ge=0, le=10)
+    time_label: str = ""
 
 
-class ProactiveSnapshot(BaseModel):
-    mode: Literal["IDLE", "PROACTIVE"]
-    has_pending: bool
-    next_message_preview: str = ""
-    next_due_in_seconds: Optional[int] = Field(default=None, ge=0)
-    scheduled_at: str = ""
-    delivered_count: int = Field(ge=0)
+class MomentActivityHint(BaseModel):
+    post_id: str
+    preview: str = ""
+    published_label: str = ""
 
 
-class ResponseProfileSnapshot(BaseModel):
-    agent_state: AgentState
-    mode: ResponseMode
-    delivery_mode: DeliveryMode
-    reply_delay_ms: int = Field(ge=0)
-    reply_style: str
-    length_hint: Literal["short", "medium", "long"]
-    follow_up_probability: float = Field(ge=0.0, le=1.0)
-    rationale: str
+class KnownPersonSnapshot(BaseModel):
+    npc_id: str
+    name: str
+    relationship_type: str = ""
+    public_summary: str = ""
+    private_bias: str = ""
 
 
-class ReferralSnapshot(BaseModel):
-    mode: Literal["IDLE", "AVAILABLE", "CLAIMED"]
-    source_npc_id: str
-    source_npc_name: str
-    target_npc_id: str = ""
-    target_npc_name: str = ""
-    target_role: str = ""
-    teaser: str = ""
-    unlock_reason: str = ""
-    claim_label: str = ""
+class ToolCapability(BaseModel):
+    name: Literal[
+        "generate_chat_image",
+        "send_sticker",
+        "send_red_packet",
+        "share_contact_card",
+        "share_post",
+        "unlock_referral_contact",
+        "schedule_moment_task",
+        "send_long_essay",
+    ]
+    enabled: bool = True
+    label: str = ""
 
 
 class SafetyAssessment(BaseModel):
@@ -104,28 +128,80 @@ class SafetyAssessment(BaseModel):
     user_guidance: str = ""
 
 
+class ProactiveSnapshot(BaseModel):
+    mode: Literal["IDLE", "PROACTIVE"] = "IDLE"
+    has_pending: bool = False
+    next_message_preview: str = ""
+    next_due_in_seconds: Optional[int] = Field(default=None, ge=0)
+    scheduled_at: str = ""
+    delivered_count: int = Field(default=0, ge=0)
+
+
 class ChatSessionResponse(BaseModel):
     contact: ContactSummary
+    current_time: str = ""
     messages: list[ChatMessage]
-    state: StateSnapshot
+    relationship: RelationshipSnapshot
     memory: MemorySnapshot
-    proactive: ProactiveSnapshot
-    response_profile: ResponseProfileSnapshot
-    referral: ReferralSnapshot
+    secret_state: SecretStateSnapshot
+    visible_signals: list[VisibleSignalSnapshot] = Field(default_factory=list)
+    social_topic_cards: str = ""
+    moment_activity_hint: MomentActivityHint | None = None
+    known_people: list[KnownPersonSnapshot] = Field(default_factory=list)
+    tool_capabilities: list[ToolCapability] = Field(default_factory=list)
+    user_profile: UserProfileSnapshot = Field(default_factory=UserProfileSnapshot)
 
 
 class SendMessageRequest(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
+    topic_post_id: str = Field(default="", max_length=64)
+    topic_anchor_id: str = Field(default="", max_length=96)
+
+
+class SendImageMessageRequest(BaseModel):
+    image_base64: str = Field(min_length=1)
+    image_content_type: str = Field(min_length=1, max_length=64)
+    file_name: str = Field(default="", max_length=255)
+    caption: str = Field(default="", max_length=2000)
+
+
+class ChatApiRequest(BaseModel):
+    npc_id: str = Field(min_length=1)
+    message: str = Field(min_length=1, max_length=2000)
+    client_timestamp: int = 0
+    topic_post_id: str = Field(default="", max_length=64)
+    topic_anchor_id: str = Field(default="", max_length=96)
 
 
 class SendMessageResponse(BaseModel):
     session: ChatSessionResponse
-    interaction_fit: InteractionFit
-    response_mode: ResponseMode
-    source: Literal["grok", "fallback"]
-    reply_delay_ms: int
-    feedback_text: str
+    source: Literal["doubao", "grok", "minimax", "openrouter", "fallback"]
+    model: str
+    used_tools: list[str] = Field(default_factory=list)
     safety: SafetyAssessment
+    state_changes: Optional[StateChangeSnapshot] = None
+
+
+class ChatContextPreviewResponse(BaseModel):
+    npc_id: str
+    npc_name: str
+    chat_agent_mode: str = "single"
+    system_prompt: str
+    user_message: str = ""
+    recent_messages: list[dict[str, str]] = Field(default_factory=list)
+    tools: list[dict[str, Any]] = Field(default_factory=list)
+    provider: str = ""
+    model: str = ""
+
+
+class StrategistContextPreviewResponse(BaseModel):
+    npc_id: str
+    npc_name: str
+    system_prompt: str
+    payload: dict[str, Any] = Field(default_factory=dict)
+    rendered_context: str = ""
+    provider: str = ""
+    model: str = ""
 
 
 class ReferralUnlockResponse(BaseModel):

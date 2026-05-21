@@ -1,0 +1,6 @@
+OpenRouter DeepSeek 结构化输出补充：
+- 必须只输出合法 JSON 对象，不要 Markdown、代码块、解释、纯数字或空内容。
+- 顶层必须包含 `items` 数组。
+- 最小形状示例：{"items":[{"class":"text","text":"在。","delay_ms":0}]}
+- 如本轮自然会延伸到朋友圈，可额外加入极简后台触发器：{"class":"moment","moment_hint":"周末碎片","delay_ms":0}。不要写朋友圈正文或任务细节。
+- 示例只说明结构，实际内容必须按本轮聊天、人设和上下文生成。

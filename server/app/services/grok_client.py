@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any, Iterator
 from urllib import error, request
@@ -133,15 +134,22 @@ class GrokClient:
         self,
         *,
         prompt: str,
+        aspect_ratio: str = "1:1",
+        resolution: str = "1k",
+        image_url: str | None = None,
     ) -> dict[str, str]:
         if not self.enabled:
             raise RuntimeError("XAI_API_KEY is not configured.")
 
-        payload = {
+        payload: dict[str, Any] = {
             "model": self.settings.xai_image_model,
             "prompt": prompt,
             "response_format": self.settings.xai_image_response_format,
+            "aspect_ratio": aspect_ratio,
+            "resolution": resolution,
         }
+        if image_url:
+            payload["image"] = {"url": image_url, "type": "image_url"}
 
         body = json.dumps(payload).encode("utf-8")
         req = request.Request(
@@ -167,6 +175,61 @@ class GrokClient:
         if not image:
             raise RuntimeError("Grok image API returned no image payload.")
         return image
+
+    async def generate_image_async(
+        self,
+        *,
+        prompt: str,
+        aspect_ratio: str = "1:1",
+        resolution: str = "1k",
+        image_url: str | None = None,
+    ) -> dict[str, str]:
+        """Async wrapper around sync generate_image using asyncio.to_thread."""
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(
+            None,
+            lambda: self.generate_image(
+                prompt=prompt,
+                aspect_ratio=aspect_ratio,
+                resolution=resolution,
+                image_url=image_url,
+            ),
+        )
+
+    async def generate_images_batch(
+        self,
+        *,
+        prompts: list[dict[str, Any]],
+    ) -> list[dict[str, str]]:
+        """Generate multiple images concurrently. Each dict in prompts must have:
+        prompt, aspect_ratio (optional), resolution (optional), image_url (optional).
+        Returns list of image result dicts in same order.
+        """
+        if not self.enabled:
+            raise RuntimeError("XAI_API_KEY is not configured.")
+
+        async def _generate_one(index: int, item: dict[str, Any]) -> tuple[int, dict[str, str]]:
+            try:
+                result = await self.generate_image_async(
+                    prompt=item["prompt"],
+                    aspect_ratio=item.get("aspect_ratio", "1:1"),
+                    resolution=item.get("resolution", "1k"),
+                    image_url=item.get("image_url"),
+                )
+                return index, result
+            except Exception as exc:
+                return index, {"error": str(exc), "image_url": "", "image_prompt": ""}
+
+        tasks = [_generate_one(i, p) for i, p in enumerate(prompts)]
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+
+        output: list[dict[str, str]] = [{} for _ in prompts]
+        for result in results:
+            if isinstance(result, Exception):
+                continue
+            index, image_result = result
+            output[index] = image_result
+        return output
 
 
 def _extract_output_text(payload: dict[str, Any]) -> str:

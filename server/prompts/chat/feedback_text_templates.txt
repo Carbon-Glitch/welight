@@ -1,0 +1,14 @@
+# Feedback text templates for interaction fit types
+# Variables: {contact_name}
+
+[GOOD]
+情感反馈：你刚刚接住了 {contact_name} 在意的点，对方下一轮更容易回得更快。
+
+[OFF]
+情感反馈：这轮话题没有聊进 {contact_name} 的舒服区，回复会开始变短、变慢。
+
+[TRIGGER]
+情感反馈：你踩到了 {contact_name} 的边界，对方会明显升高防备，甚至已读不回。
+
+[NEUTRAL]
+情感反馈：这轮互动比较平稳，{contact_name} 暂时保持普通聊天节奏。

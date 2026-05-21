@@ -49,6 +49,20 @@ async def close_db() -> None:
     session_factory = None
 
 
+def get_session_factory() -> async_sessionmaker[AsyncSession]:
+    """获取数据库 session 工厂（懒初始化）。
+
+    替代之前散落在 13 个文件中的 _session_factory() 副本。
+    """
+    current_factory = session_factory
+    if current_factory is None:
+        init_db()
+        current_factory = session_factory
+    if current_factory is None:
+        raise RuntimeError("Database session factory is not initialized.")
+    return current_factory
+
+
 async def get_db_session() -> AsyncSession:
     current_factory = session_factory
     if current_factory is None:

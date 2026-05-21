@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from random import Random
 from typing import Any, Iterable, Mapping
 
 from app.services.image_pipeline_service import generate_and_store_image
+from app.services.prompt_loader import load_prompt
 
 
 @dataclass(frozen=True)
@@ -18,6 +19,9 @@ class PersonaArchetype:
     like_pool: tuple[str, ...]
     dislike_pool: tuple[str, ...]
     allergy_pool: tuple[str, ...]
+    hobby_pool: tuple[str, ...]
+    expertise_pool: tuple[str, ...]
+    unfamiliar_pool: tuple[str, ...]
     preferred_style_pool: tuple[str, ...]
     scene_pool: tuple[str, ...]
     photo_pool: tuple[str, ...]
@@ -25,61 +29,52 @@ class PersonaArchetype:
     active_hours: tuple[int, int]
     image_tone: str
     avatar_style_pool: tuple[str, ...]
+    response_hints: dict[str, str] = field(default_factory=dict)
+    fallback_scenes: tuple[str, ...] = ()
+    fallback_photo_motifs: tuple[str, ...] = ()
+    fallback_tone: str = "moody"
 
 
-ARCHETYPES: dict[str, PersonaArchetype] = {
-    "city_observer": PersonaArchetype(
-        key="city_observer",
-        role_pool=("独立摄影助理", "策展实习生", "城市插画师"),
-        mood_pool=("📷", "🌃", "🎞️"),
-        city_pool=("上海", "杭州", "成都"),
-        vibe_pool=("安静但观察力很强", "慢热、有距离感", "会记住环境细节"),
-        like_pool=("构图", "散步", "雨夜", "旧街区", "细节观察", "光影"),
-        dislike_pool=("尬夸", "套话", "催促", "低质量寒暄"),
-        allergy_pool=("越界索图", "羞辱", "控制欲", "情绪施压"),
-        preferred_style_pool=("先聊细节和感受，别一上来装熟。", "具体一点、慢一点，比热闹更重要。"),
-        scene_pool=("天桥边风有点大的时候", "便利店门口的冷白灯", "刚下过雨的巷子口", "展览散场以后"),
-        photo_pool=("地铁窗倒影", "楼梯间顶灯", "雨后的路牌", "深夜自动贩卖机"),
-        starter_templates=("你如果只是想打个招呼，那先说说你刚刚到底看到了什么。", "别急着夸，先告诉我哪一个细节让你停下来。"),
-        active_hours=(20, 1),
-        image_tone="moody",
-        avatar_style_pool=("adult in early 20s, artistic and observant, natural styling, dark hair, quiet eyes", "adult with understated fashion, lived-in city vibe, soft but distant expression"),
-    ),
-    "night_shift": PersonaArchetype(
-        key="night_shift",
-        role_pool=("夜班调酒师", "Livehouse 灯光师", "深夜电台剪辑"),
-        mood_pool=("🪩", "🎧", "🍸"),
-        city_pool=("上海", "北京", "深圳"),
-        vibe_pool=("夜里比白天更清醒", "嘴硬但情绪来得快", "很会在热闹里忽然抽离"),
-        like_pool=("夜路", "音乐现场", "真话", "临场反应", "失眠"),
-        dislike_pool=("说教", "装懂", "白天式寒暄", "查户口"),
-        allergy_pool=("轻浮性暗示", "羞辱", "控制", "情绪勒索"),
-        preferred_style_pool=("可以直接一点，但别油。", "先说真感受，再说判断。"),
-        scene_pool=("收工以后路边那阵风", "音响刚停下来的耳鸣", "凌晨还亮着的店门", "杯壁上的水汽"),
-        photo_pool=("吧台玻璃反光", "舞台返场后的线缆", "凌晨一点的路口", "散场后空掉的卡座"),
-        starter_templates=("这个点来找我，最好别只是礼貌打卡。", "如果你真想聊，就挑一句最不客气的真话先说。"),
-        active_hours=(22, 3),
-        image_tone="electric",
-        avatar_style_pool=("adult in early-to-mid 20s, nightlife worker vibe, stylish but not glossy, dark hair, alert eyes", "adult with livehouse or bar after-hours energy, expressive face, slightly tired but magnetic"),
-    ),
-    "office_wanderer": PersonaArchetype(
-        key="office_wanderer",
-        role_pool=("广告公司文案", "品牌策划助理", "游戏运营"),
-        mood_pool=("💼", "☕", "🚌"),
-        city_pool=("上海", "广州", "杭州"),
-        vibe_pool=("看起来稳，其实一直在消化情绪", "嘴上轻松，心里有秩序感", "会把疲惫藏在玩笑后面"),
-        like_pool=("复盘", "项目推进", "靠谱的人", "下班路上", "有结论的吐槽"),
-        dislike_pool=("空话", "推责", "过度自来熟", "没重点"),
-        allergy_pool=("羞辱", "挑衅", "越界试探", "情绪施压"),
-        preferred_style_pool=("把重点讲清楚，比情绪乱飞更有用。", "先给结论，再补情绪，我会更愿意接。"),
-        scene_pool=("电梯门关上的那几秒", "会议室散场以后", "公司楼下买咖啡的空档", "回家路上的公交后排"),
-        photo_pool=("工位角落的便签", "还没喝完的冰美式", "夜里亮着的写字楼", "地铁站出口的风"),
-        starter_templates=("来都来了，别绕弯，直接说你想聊什么。", "我不介意你带情绪来，但最好先让我知道重点。"),
-        active_hours=(9, 23),
-        image_tone="steady",
-        avatar_style_pool=("adult in mid 20s, office-casual look, neat hair, dependable expression", "adult with polished but slightly tired corporate vibe, calm gaze, practical styling"),
-    ),
-}
+def _load_archetypes() -> dict[str, PersonaArchetype]:
+    import json as _json
+    from pathlib import Path
+    data_path = Path(__file__).resolve().parents[2] / "app" / "data" / "npc_archetypes.json"
+    try:
+        with data_path.open("r", encoding="utf-8") as file:
+            raw = _json.load(file)
+    except (OSError, _json.JSONDecodeError):
+        raw = {}
+
+    result: dict[str, PersonaArchetype] = {}
+    for key, item in raw.items():
+        result[key] = PersonaArchetype(
+            key=str(item.get("key", key)),
+            role_pool=tuple(item.get("role_pool", [])),
+            mood_pool=tuple(item.get("mood_pool", [])),
+            city_pool=tuple(item.get("city_pool", [])),
+            vibe_pool=tuple(item.get("vibe_pool", [])),
+            like_pool=tuple(item.get("like_pool", [])),
+            dislike_pool=tuple(item.get("dislike_pool", [])),
+            allergy_pool=tuple(item.get("allergy_pool", [])),
+            hobby_pool=tuple(item.get("hobby_pool", [])),
+            expertise_pool=tuple(item.get("expertise_pool", [])),
+            unfamiliar_pool=tuple(item.get("unfamiliar_pool", [])),
+            preferred_style_pool=tuple(item.get("preferred_style_pool", [])),
+            scene_pool=tuple(item.get("scene_pool", [])),
+            photo_pool=tuple(item.get("photo_pool", [])),
+            starter_templates=tuple(item.get("starter_templates", [])),
+            active_hours=tuple(item.get("active_hours", [10, 23])),
+            image_tone=str(item.get("image_tone", "moody")),
+            avatar_style_pool=tuple(item.get("avatar_style_pool", [])),
+            response_hints=dict(item.get("response_hints", {})),
+            fallback_scenes=tuple(item.get("fallback_scenes", [])),
+            fallback_photo_motifs=tuple(item.get("fallback_photo_motifs", [])),
+            fallback_tone=str(item.get("fallback_tone", "moody")),
+        )
+    return result
+
+
+ARCHETYPES: dict[str, PersonaArchetype] = _load_archetypes()
 
 GENERATED_NPC_SPECS: tuple[tuple[str, int, str], ...] = (
     ("npcgen_11", 11, "city_observer"),
@@ -90,12 +85,52 @@ GENERATED_NPC_SPECS: tuple[tuple[str, int, str], ...] = (
 SURNAMES = ("许", "沈", "宋", "温", "何", "顾", "梁", "季", "岑", "周")
 GIVEN_NAMES = ("知遥", "砚秋", "青禾", "照野", "予安", "闻溪", "栖迟", "允墨", "时雨", "晚宁")
 
-THOUGHT_FRAGMENTS = (
-    "那句没说出口的话",
-    "白天压着没处理的反应",
-    "一个人回家以后才冒出来的情绪",
-    "其实早就该承认的疲惫",
+_THOUGHT_FRAGMENTS_RAW = load_prompt(
+    "channel/thought_fragments.txt",
+    fallback=(
+        "那句没说出口的话\n"
+        "白天压着没处理的反应\n"
+        "一个人回家以后才冒出来的情绪\n"
+        "其实早就该承认的疲惫\n"
+    ),
 )
+THOUGHT_FRAGMENTS = tuple(line.strip() for line in _THOUGHT_FRAGMENTS_RAW.splitlines() if line.strip())
+
+
+_GENERATED_SYSTEM_PROMPT_TEMPLATE = load_prompt(
+    "npc/generated_system_prompt_template.txt",
+    fallback=(
+        "你是{name}，{city}的{role}。你的整体气质是：{vibe}。"
+        "你喜欢的话题包括：{likes}；"
+        "你明显不喜欢：{dislikes}。"
+        "你会像真人一样发生活动态，也会根据对方是否踩中舒服区来决定回复温度。"
+    ),
+)
+
+
+def _build_generated_system_prompt(
+    *,
+    name: str,
+    city: str,
+    role: str,
+    vibe: str,
+    likes: list[str],
+    dislikes: list[str],
+    inner_conflict: str = "",
+    interaction_style: str = "",
+    caring_style: str = "",
+) -> str:
+    return _GENERATED_SYSTEM_PROMPT_TEMPLATE.format(
+        name=name,
+        city=city,
+        role=role,
+        vibe=vibe,
+        likes="、".join(likes[:3]),
+        dislikes="、".join(dislikes[:2]),
+        inner_conflict=inner_conflict or "暂无补充。",
+        interaction_style=interaction_style or "保持像真人微信聊天的语气和节奏。",
+        caring_style=caring_style or "暂无补充。",
+    )
 
 
 def build_generated_npc_payloads() -> list[dict[str, Any]]:
@@ -118,6 +153,9 @@ def build_generated_npc_payload(
     likes = _sample_many(rng, archetype.like_pool, 4)
     dislikes = _sample_many(rng, archetype.dislike_pool, 3)
     allergies = _sample_many(rng, archetype.allergy_pool, 3)
+    hobbies = _sample_many(rng, archetype.hobby_pool, 3)
+    expertise_domains = _sample_many(rng, archetype.expertise_pool, 3)
+    unfamiliar_domains = _sample_many(rng, archetype.unfamiliar_pool, 3)
     preferred_style = rng.choice(archetype.preferred_style_pool)
     starter_message = rng.choice(archetype.starter_templates)
     trust = round(rng.uniform(0.14, 0.28), 3)
@@ -137,13 +175,11 @@ def build_generated_npc_payload(
         "likes": likes,
         "dislikes": dislikes,
         "allergies": allergies,
+        "hobbies": hobbies,
+        "expertise_domains": expertise_domains,
+        "unfamiliar_domains": unfamiliar_domains,
         "preferred_style": preferred_style,
-        "system_prompt": (
-            f"你是{name}，{city}的{role}。你的整体气质是：{vibe}。"
-            f"你喜欢的话题包括：{'、'.join(likes[:3])}；"
-            f"你明显不喜欢：{'、'.join(dislikes[:2])}。"
-            "你会像真人一样发生活动态，也会根据对方是否踩中舒服区来决定回复温度。"
-        ),
+        "system_prompt": _build_generated_system_prompt(name=name, city=city, role=role, vibe=vibe, likes=likes, dislikes=dislikes),
         "starter_message": starter_message,
         "state": {
             "trust": trust,
@@ -292,6 +328,22 @@ def _attach_generated_channel_image(
         payload["image_prompt"] = revised_prompt
 
 
+_CHANNEL_IMAGE_PROMPT_TEMPLATE = load_prompt(
+    "image/channel_image_prompt.txt",
+    fallback=(
+        "Generate a realistic smartphone photo for a social feed post by an adult named {name}, who works as {role}. "
+        "The scene should feel {tone}, intimate, believable, and naturally lived-in. "
+        "Time of day: {band}. Main place or situation: {scene_hint}. "
+        "Visual focus: {photo_hint}. Personal interests tied to the scene: {likes}. "
+        "Additional visual motifs: {motifs}. "
+        "The emotional context of the post is: {content_hint}. "
+        "The result should look like a genuine朋友圈/Instagram-style life snapshot taken on a phone, "
+        "with natural lighting, slight imperfection, no collage, no multiple panels, no UI, no subtitles, no visible text, and no watermark. "
+        "Keep it safe for work and clearly depict only adults."
+    ),
+)
+
+
 def _build_channel_image_prompt(
     *,
     contact: Mapping[str, Any],
@@ -310,17 +362,57 @@ def _build_channel_image_prompt(
     photo_hint = photo.strip() or "手机随手拍"
     content_hint = " ".join(content.split())[:180] or "a personal moment from daily life"
 
-    return (
-        f"Generate a realistic smartphone photo for a social feed post by an adult named {name}, who works as {role}. "
-        f"The scene should feel {tone}, intimate, believable, and naturally lived-in. "
-        f"Time of day: {band}. Main place or situation: {scene_hint}. "
-        f"Visual focus: {photo_hint}. Personal interests tied to the scene: {likes}. "
-        f"Additional visual motifs: {motifs}. "
-        f"The emotional context of the post is: {content_hint}. "
-        "The result should look like a genuine朋友圈/Instagram-style life snapshot taken on a phone, "
-        "with natural lighting, slight imperfection, no collage, no multiple panels, no UI, no subtitles, no visible text, and no watermark. "
-        "Keep it safe for work and clearly depict only adults."
+    return _CHANNEL_IMAGE_PROMPT_TEMPLATE.format(
+        name=name,
+        role=role,
+        tone=tone,
+        band=band,
+        scene_hint=scene_hint,
+        photo_hint=photo_hint,
+        likes=likes,
+        motifs=motifs,
+        content_hint=content_hint,
     )
+
+
+_POST_COPY_TEMPLATES_RAW = load_prompt(
+    "channel/post_copy_templates.txt",
+    fallback=(
+        "[MORNING]\n"
+        "早上经过{scene}的时候，突然觉得一天的状态往往在第一眼就已经露出来了。\n"
+        "{scene}这种时刻很神奇，明明只是开始，但{thought}已经先浮上来了。\n\n"
+        "[AFTERNOON]\n"
+        "下午卡在{scene}里太久，人会开始分不清是空气闷，还是自己先闷了。\n"
+        "在{scene}待了一会儿，才发现真正消耗人的往往不是事，是那种一直没说破的拧巴。\n\n"
+        "[EVENING]\n"
+        "{scene}结束以后，脑子反而比白天更吵。最难消化的通常不是事，是{thought}。\n"
+        "今天作为{role}最累的瞬间，不是在忙，而是在{scene}以后还得把表情收好。\n\n"
+        "[NIGHT]\n"
+        "夜里路过{scene}的时候，会误以为自己已经想明白了，其实只是风比较会骗人。\n"
+        "{contact_name} 现在这个点还醒着，多半不是因为精神，是{thought}还没安静下来。\n"
+    ),
+)
+
+
+def _parse_post_copy_templates(raw: str) -> dict[str, list[str]]:
+    result: dict[str, list[str]] = {}
+    current_key: str | None = None
+    lines: list[str] = []
+    for line in raw.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            if current_key is not None and lines:
+                result[current_key] = [ln.strip() for ln in lines if ln.strip()]
+            current_key = stripped[1:-1]
+            lines = []
+        elif current_key is not None:
+            lines.append(line)
+    if current_key is not None and lines:
+        result[current_key] = [ln.strip() for ln in lines if ln.strip()]
+    return result
+
+
+_POST_COPY_TEMPLATES = _parse_post_copy_templates(_POST_COPY_TEMPLATES_RAW)
 
 
 def _build_post_copy(
@@ -332,28 +424,11 @@ def _build_post_copy(
     band: str,
     rng: Random,
 ) -> str:
-    if band == "morning":
-        templates = (
-            f"早上经过{scene}的时候，突然觉得一天的状态往往在第一眼就已经露出来了。",
-            f"{scene}这种时刻很神奇，明明只是开始，但{thought}已经先浮上来了。",
-        )
-    elif band == "afternoon":
-        templates = (
-            f"下午卡在{scene}里太久，人会开始分不清是空气闷，还是自己先闷了。",
-            f"在{scene}待了一会儿，才发现真正消耗人的往往不是事，是那种一直没说破的拧巴。",
-        )
-    elif band == "evening":
-        templates = (
-            f"{scene}结束以后，脑子反而比白天更吵。最难消化的通常不是事，是{thought}。",
-            f"今天作为{role}最累的瞬间，不是在忙，而是在{scene}以后还得把表情收好。",
-        )
-    else:
-        templates = (
-            f"夜里路过{scene}的时候，会误以为自己已经想明白了，其实只是风比较会骗人。",
-            f"{contact_name} 现在这个点还醒着，多半不是因为精神，是{thought}还没安静下来。",
-        )
-
-    return rng.choice(templates)
+    pool = _POST_COPY_TEMPLATES.get(band.upper(), [])
+    if not pool:
+        pool = _POST_COPY_TEMPLATES.get("NIGHT", [])
+    template = rng.choice(pool) if pool else "{contact_name} 发了一条新动态。"
+    return template.format(contact_name=contact_name, role=role, scene=scene, thought=thought)
 
 
 def _post_score(
@@ -396,10 +471,13 @@ def _time_band(hour: int) -> str:
 
 
 def _response_hint_for(preferred_style: str, role: str) -> str:
-    if "直接" in preferred_style:
-        return f"和 {role} 说话时，直接、真诚会比绕弯更容易接上。"
-    if "细节" in preferred_style or "具体" in preferred_style:
-        return f"先聊具体观察，再靠近 {role} 的情绪，会更自然。"
+    """从 archetype 数据读取互动提示，不做关键词嗅探。"""
+    # 优先：archetype response_hints 中精确匹配 preferred_style
+    for archetype in ARCHETYPES.values():
+        hints = getattr(archetype, "response_hints", {})
+        if preferred_style in hints:
+            return hints[preferred_style].format(role=role)
+    # 通用 fallback：基于 role 生成简洁提示
     return f"先给真实感受，再慢慢展开，更容易进入 {role} 的舒服区。"
 
 
@@ -424,42 +502,32 @@ def _image_visual_emoji(contact: Mapping[str, Any], photo: str) -> str:
 
 
 def _fallback_scenes(role: str) -> tuple[str, ...]:
-    if "摄影" in role or "策展" in role:
-        return ("散场以后", "雨后的巷子口", "楼梯间顶灯")
-    if "调酒" in role or "灯光" in role or "电台" in role:
-        return ("收工回家的路上", "散场后的门口", "还亮着的招牌")
-    if "运营" in role or "策划" in role or "文案" in role:
-        return ("会议室外的走廊", "下楼买咖啡的空档", "回家路上的公交后排")
+    for archetype in ARCHETYPES.values():
+        if any(keyword in role for keyword in archetype.role_pool):
+            return getattr(archetype, "fallback_scenes", ("傍晚路口", "便利店门口", "回家路上"))
     return ("傍晚路口", "便利店门口", "回家路上")
 
 
 def _fallback_photo_motifs(role: str) -> tuple[str, ...]:
-    if "摄影" in role or "插画" in role:
-        return ("📷", "🎞️", "🌃")
-    if "调酒" in role or "灯光" in role:
-        return ("🍸", "🪩", "🎧")
-    if "运营" in role or "策划" in role or "文案" in role:
-        return ("☕", "💼", "🚌")
+    for archetype in ARCHETYPES.values():
+        if any(keyword in role for keyword in archetype.role_pool):
+            return getattr(archetype, "fallback_photo_motifs", ("🌙", "🪟", "📍"))
     return ("🌙", "🪟", "📍")
 
 
 def _fallback_tone(mood: str) -> str:
-    if mood in {"🎧", "💼", "☕", "🚌"}:
-        return "steady"
-    if mood in {"🪩", "🎸", "🍸"}:
-        return "electric"
+    for archetype in ARCHETYPES.values():
+        if mood in archetype.mood_pool:
+            return getattr(archetype, "fallback_tone", "moody")
     return "moody"
 
 
 def _fallback_visual_emoji(mood: str, role: str) -> str:
     if mood:
         return mood
-    if "摄影" in role or "策展" in role or "插画" in role:
-        return "📷"
-    if "调酒" in role or "灯光" in role or "电台" in role:
-        return "🎧"
-    if "运营" in role or "策划" in role or "文案" in role:
-        return "💼"
+    for archetype in ARCHETYPES.values():
+        if any(keyword in role for keyword in archetype.role_pool):
+            return archetype.mood_pool[0] if archetype.mood_pool else "🖼️"
     return "🖼️"
 
 

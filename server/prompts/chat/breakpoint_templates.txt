@@ -1,0 +1,22 @@
+# Breakpoint update templates
+# Each section contains three fields separated by newlines
+
+[SILENT]
+breakpoint_ended_by = npc
+breakpoint_ending_context = NPC 主动抽离了这轮对话，优先收回注意力。
+breakpoint_time_gap = 可能会拖很久才重新接话
+
+[OFF]
+breakpoint_ended_by = mutual
+breakpoint_ending_context = 这轮聊天有点掉频，对话在礼貌收束里停住了。
+breakpoint_time_gap = 需要缓一会儿再重新接上
+
+[GOOD_BURST]
+breakpoint_ended_by = mutual
+breakpoint_ending_context = 这轮明显升温，停下也像是暂时收口，后面大概率还会继续。
+breakpoint_time_gap = 短时间内就可能继续找你
+
+[DEFAULT]
+breakpoint_ended_by = mutual
+breakpoint_ending_context = 这轮自然停住了，没有明显拉扯。
+breakpoint_time_gap = 聊天节奏保持日常

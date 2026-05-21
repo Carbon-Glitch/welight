@@ -1,5 +1,8 @@
 # OS / editor
 .DS_Store
+Thumbs.db
+desktop.ini
+$RECYCLE.BIN/
 .vscode/
 
 # Environment files
@@ -23,6 +26,8 @@ web/dist/
 __pycache__
 .pytest_cache
 .mypy_cache
+.uv-cache/
+uv-cache/
 *.pyc
 *.pyo
 *.pyd
@@ -32,7 +37,25 @@ server/.venv/
 server/__pycache__/
 server/.pytest_cache/
 server/.mypy_cache/
+server/.runtime/
 
 # Coverage / test artifacts
 coverage
 htmlcov/
+
+# Local runtime artifacts
+.pid
+*.log
+*.out
+*.err.txt
+server/*.log
+web/*.log
+web/nohup.out
+web/edge-dom.*.txt
+web/.vite/
+server/scratch/
+
+# Local reference/input-only assets
+p/
+20260511-123556.jpg
+参考项目（codex平时请忽略此文件夹）/

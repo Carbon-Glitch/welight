@@ -11,7 +11,6 @@ class AdminNpcRow(BaseModel):
     role: str
     mood: str
     avatar_url: str = ""
-    trust: float = Field(ge=0.0, le=1.0)
     online_status: str
     last_message: str
     response_hint: str
@@ -48,3 +47,17 @@ class BackfillNpcAvatarsRequest(BaseModel):
 
 class ToggleNpcChannelRequest(BaseModel):
     frozen: bool
+
+
+class AdminFeedBatchResponse(BaseModel):
+    queued_count: int = Field(ge=0)
+    queue_ids: list[str]
+
+
+class AdminRecommendationExecutionResponse(BaseModel):
+    npc_id: str
+    strategy: str
+    teaser_queue_id: str
+    contact_queue_id: str
+    teaser_scheduled_for: str
+    contact_scheduled_for: str

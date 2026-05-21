@@ -1,22 +1,28 @@
 from fastapi import APIRouter
 
-from app.services.chat_store import list_channel_posts, total_contacts_count, unlocked_contacts_count
+from app.services.character_runtime import list_channel_posts, list_contacts
 
 router = APIRouter(tags=["bootstrap"])
 
 
 @router.get("/bootstrap")
-def bootstrap() -> dict:
+async def bootstrap() -> dict:
+    contacts = await list_contacts()
+    posts = await list_channel_posts()
     return {
         "product": "EgoSandbox",
+        "chat_contract_version": "doubao-character-v2",
         "tabs": [
             {"key": "chat", "label": "聊天"},
             {"key": "channel", "label": "动态"},
         ],
-        "mvp_scope": {
-            "contacts": total_contacts_count(),
-            "unlocked_contacts": unlocked_contacts_count(),
-            "channel_posts": len(list_channel_posts()),
-            "reply_modes": ["NORMAL", "COLD", "BURST", "IGNORE", "PROACTIVE"],
+        "capabilities": {
+            "tool_calling": True,
+            "structured_character_context": True,
+            "context_cache": True,
+        },
+        "counts": {
+            "contacts": len(contacts),
+            "channel_posts": len(posts),
         },
     }

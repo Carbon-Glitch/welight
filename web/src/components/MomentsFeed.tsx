@@ -1,106 +1,85 @@
-import { useMemo } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "react-router-dom";
-import { getFallbackChannelPosts } from "../data/mock";
-import { fetchChannelPosts, greetFromChannelPost, reactToChannelPost } from "../lib/channelApi";
+import { Heart, MessageCircle } from 'lucide-react';
 
-type MomentsFeedProps = {
-  scope: "friends" | "all";
-};
+interface Moment {
+  id: number;
+  content: string;
+  images?: string[];
+  time: string;
+  likes: number;
+  comments: number;
+}
 
-export function MomentsFeed({ scope }: MomentsFeedProps) {
-  const navigate = useNavigate();
-  const queryClient = useQueryClient();
-  const { data: posts = getFallbackChannelPosts() } = useQuery({
-    queryKey: ["channel-posts"],
-    queryFn: fetchChannelPosts
-  });
-  const reactionMutation = useMutation({
-    mutationFn: ({ postId, emoji }: { postId: string; emoji: string }) => reactToChannelPost(postId, emoji),
-    onSuccess: (post) => {
-      queryClient.setQueryData(["channel-posts"], (current: ReturnType<typeof getFallbackChannelPosts> = getFallbackChannelPosts()) =>
-        current.map((item) => (item.id === post.id ? post : item))
-      );
-    }
-  });
-  const greetMutation = useMutation({
-    mutationFn: (postId: string) => greetFromChannelPost(postId),
-    onSuccess: (result) => {
-      queryClient.setQueryData(["channel-posts"], (current: ReturnType<typeof getFallbackChannelPosts> = getFallbackChannelPosts()) =>
-        current.map((item) => (item.id === result.post.id ? result.post : item))
-      );
-      queryClient.invalidateQueries({ queryKey: ["contacts"] });
-      navigate(result.redirectTo);
-    }
-  });
+const momentsData: Moment[] = [
+  {
+    id: 1,
+    content: '今天的风很温柔，想分享给你。海边的日落总是让人心里软软的。',
+    images: ['/images/photo-seaside-1.jpg'],
+    time: '2小时前',
+    likes: 12,
+    comments: 3,
+  },
+  {
+    id: 2,
+    content: '读完《悉达多》，好像懂了一些以前不懂的事。',
+    time: '昨天',
+    likes: 8,
+    comments: 5,
+  },
+  {
+    id: 3,
+    content: '想和你一起去冰岛看极光，列入愿望清单。',
+    images: ['/images/photo-seaside-2.jpg', '/images/photo-seaside-3.jpg'],
+    time: '3天前',
+    likes: 23,
+    comments: 7,
+  },
+];
 
-  const filteredPosts = useMemo(
-    () => posts.filter((post) => (scope === "friends" ? post.isContactUnlocked : true)),
-    [posts, scope]
-  );
-
-  const isFriendsScope = scope === "friends";
-
+export default function MomentsFeed() {
   return (
-    <section className="panel">
-      <div className="feed-list">
-        {filteredPosts.map((post) => (
-          <article key={post.id} className="feed-card">
-            <div className="feed-meta">
-              <div className="feed-author">
-                <span className="avatar-badge">{post.emotion}</span>
-                <div>
-                  <strong>{post.author}</strong>
-                  <p>{post.time}</p>
-                </div>
-              </div>
-              {!isFriendsScope ? (
-                <button
-                  className="ghost-button"
-                  onClick={() => greetMutation.mutate(post.id)}
-                  disabled={greetMutation.isPending}
-                >
-                  {greetMutation.isPending ? "处理中..." : post.greetLabel}
-                </button>
-              ) : null}
-            </div>
-            <p className="feed-content">{post.content}</p>
-            {post.contentType === "image" || post.assetEmoji || post.assetLabel ? (
-              post.imageUrl ? (
-                <div className={`feed-image-frame ${post.assetTone || "gentle"}`}>
+    <div className="space-y-3">
+      {momentsData.map((moment) => (
+        <div
+          key={moment.id}
+          className="rounded-xl p-3"
+          style={{
+            background: 'rgba(255,255,255,0.6)',
+            border: '1px solid rgba(0,0,0,0.04)',
+          }}
+        >
+          <p className="text-sm leading-relaxed mb-2" style={{ color: 'var(--text-primary)' }}>
+            {moment.content}
+          </p>
+          {(() => {
+            const imgs = moment.images;
+            if (!imgs) return null;
+            return (
+              <div className="flex gap-2 mb-2">
+                {imgs.map((img, idx) => (
                   <img
-                    className="feed-photo"
-                    src={post.imageUrl}
-                    alt={post.assetLabel || post.imagePrompt || "朋友圈图片"}
-                    loading="lazy"
+                    key={idx}
+                    src={img}
+                    alt=""
+                    className="rounded-lg object-cover"
+                    style={{ width: imgs.length === 1 ? '100%' : 80, height: imgs.length === 1 ? 120 : 80 }}
                   />
-                </div>
-              ) : (
-                <div className={`feed-image-fallback ${post.assetTone || "gentle"}`}>
-                  <div className="message-image-emoji">{post.assetEmoji || "🖼️"}</div>
-                </div>
-              )
-            ) : null}
-            <div className="feed-status-row">
-              <p className="feed-teaser">{post.teaser}</p>
-              <span className={post.isContactUnlocked ? "unlock-chip unlocked" : "unlock-chip locked"}>
-                {post.isContactUnlocked ? "已建立联系" : "可从这里认识"}
+                ))}
+              </div>
+            );
+          })()}
+          <div className="flex items-center justify-between">
+            <span className="text-xs" style={{ color: 'var(--text-muted)' }}>{moment.time}</span>
+            <div className="flex items-center gap-3">
+              <span className="flex items-center gap-1 text-xs" style={{ color: 'var(--text-muted)' }}>
+                <Heart size={12} /> {moment.likes}
+              </span>
+              <span className="flex items-center gap-1 text-xs" style={{ color: 'var(--text-muted)' }}>
+                <MessageCircle size={12} /> {moment.comments}
               </span>
             </div>
-            <div className="reaction-row">
-              {post.reactions.map((reaction) => (
-                <button
-                  key={`${post.id}-${reaction.emoji}`}
-                  className="reaction-pill"
-                  onClick={() => reactionMutation.mutate({ postId: post.id, emoji: reaction.emoji })}
-                >
-                  {reaction.emoji} {reaction.count}
-                </button>
-              ))}
-            </div>
-          </article>
-        ))}
-      </div>
-    </section>
+          </div>
+        </div>
+      ))}
+    </div>
   );
 }
