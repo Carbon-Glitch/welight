@@ -417,6 +417,10 @@ class LLMAdapterToolFallbackTests(unittest.TestCase):
 
     def test_generate_structured_json_passes_native_schema_without_sampling_penalties(self) -> None:
         adapter = LLMAdapter()
+        snapshot = {
+            "doubao_api_key": adapter.settings.doubao_api_key,
+            "summary_provider": adapter.settings.summary_provider,
+        }
         adapter.settings.doubao_api_key = "doubao-key"
         adapter.settings.summary_provider = "doubao"
         response_format = build_json_schema_response_format(MomentTaskContent, name="moments_content", require_all_properties=True)
@@ -447,20 +451,24 @@ class LLMAdapterToolFallbackTests(unittest.TestCase):
 
         adapter.doubao.generate_chat = fake_generate_chat  # type: ignore[method-assign]
 
-        result = adapter.generate_structured_json(
-            task_name="moments_task_content",
-            system_prompt="system",
-            user_payload={"event": "test"},
-            response_format=response_format,
-            response_model=MomentTaskContent,
-            thinking="disabled",
-        )
+        try:
+            result = adapter.generate_structured_json(
+                task_name="moments_task_content",
+                system_prompt="system",
+                user_payload={"event": "test"},
+                response_format=response_format,
+                response_model=MomentTaskContent,
+                thinking="disabled",
+            )
 
-        self.assertEqual(result["moment_copy"], "今天先到这里。")
-        self.assertEqual(captured["response_format"], response_format)
-        self.assertEqual(captured["thinking"], "disabled")
-        self.assertNotIn("frequency_penalty", captured)
-        self.assertNotIn("presence_penalty", captured)
+            self.assertEqual(result["moment_copy"], "今天先到这里。")
+            self.assertEqual(captured["response_format"], response_format)
+            self.assertEqual(captured["thinking"], "disabled")
+            self.assertNotIn("frequency_penalty", captured)
+            self.assertNotIn("presence_penalty", captured)
+        finally:
+            for key, value in snapshot.items():
+                setattr(adapter.settings, key, value)
 
     def test_openrouter_generate_structured_json_handles_thinking(self) -> None:
         adapter = LLMAdapter()
