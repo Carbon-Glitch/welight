@@ -260,6 +260,79 @@ class DoubaoClientTests(unittest.TestCase):
         
         self.assertTrue(is_openrouter_deepseek_chat_model("openrouter", "deepseek/deepseek-v4-pro"))
 
+    def test_single_agent_runtime_preserves_reasoning_effort_for_deepseek_pro(self) -> None:
+        from app.services.single_agent_runtime import build_single_agent_request
+        from app.services.chat_mode import OPENROUTER_DEEPSEEK_V4_PRO_MODEL
+        from app.services.character_runtime import RuntimeContact
+        from app.schemas.chat import (
+            ChatSessionResponse,
+            ContactSummary,
+            RelationshipSnapshot,
+            MemorySnapshot,
+            SecretStateSnapshot,
+            UserProfileSnapshot,
+        )
+
+        contact = RuntimeContact(
+            id="npc_1",
+            slug="npc-1",
+            version=1,
+            name="陆沉",
+            age=29,
+            role="photographer",
+            role_label="独立建筑摄影师",
+            avatar_url="",
+            starter_message="",
+            image_tone="",
+            life_scene_tags=[],
+            photo_motifs=[],
+            public_identity="",
+            background_story="",
+            social_presence="",
+            visual_impression="",
+            interaction_style="",
+            caring_style="",
+            secret_profile={},
+            true_motivation="",
+            inner_conflict="",
+            gender="male",
+        )
+
+        session = ChatSessionResponse(
+            contact=ContactSummary(id="npc_1", name="陆沉", role="独立建筑摄影师", unread=0),
+            current_time="2026-05-21T12:00:00",
+            messages=[],
+            relationship=RelationshipSnapshot(stage_code="", stage_label="", summary=""),
+            memory=MemorySnapshot(summary="", ta_perception="观察中"),
+            secret_state=SecretStateSnapshot(),
+            visible_signals=[],
+            social_topic_cards="",
+            known_people=[],
+            tool_capabilities=[],
+            user_profile=UserProfileSnapshot(nickname="用户", gender="female"),
+        )
+
+        snapshot = {
+            "chat_provider": self.settings.chat_provider,
+            "openrouter_model": self.settings.openrouter_model,
+            "single_agent_chat_reasoning_effort": self.settings.single_agent_chat_reasoning_effort,
+        }
+        self.settings.chat_provider = "openrouter"
+        self.settings.openrouter_model = OPENROUTER_DEEPSEEK_V4_PRO_MODEL
+        self.settings.single_agent_chat_reasoning_effort = "high"
+
+        try:
+            req = build_single_agent_request(
+                contact=contact,
+                session=session,
+                user_text="hello",
+            )
+            # Should have reasoning effort high even when use_native_json is True
+            self.assertEqual(req.reasoning_effort, "high")
+        finally:
+            for key, value in snapshot.items():
+                setattr(self.settings, key, value)
+
 
 class LLMAdapterToolFallbackTests(unittest.TestCase):
     def test_doubao_reply_preserves_multimodal_content_blocks(self) -> None:
