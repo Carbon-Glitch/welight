@@ -389,6 +389,53 @@ class LLMAdapterToolFallbackTests(unittest.TestCase):
         self.assertNotIn("frequency_penalty", captured)
         self.assertNotIn("presence_penalty", captured)
 
+    def test_openrouter_generate_structured_json_handles_thinking(self) -> None:
+        adapter = LLMAdapter()
+        snapshot = {
+            "openrouter_api_key": adapter.settings.openrouter_api_key,
+            "summary_provider": adapter.settings.summary_provider,
+            "openrouter_summary_model": adapter.settings.openrouter_summary_model,
+        }
+        adapter.settings.openrouter_api_key = "openrouter-key"
+        adapter.settings.summary_provider = "openrouter"
+        adapter.settings.openrouter_summary_model = "deepseek/deepseek-v4-pro"
+        captured: dict[str, object] = {}
+
+        def fake_generate_chat(**kwargs):
+            captured.update(kwargs)
+            return {
+                "choices": [{"message": {"content": '{"moment_copy": "test", "text": "", "teaser": "", "location_hint": "", "interaction_hook": "", "images": []}'}}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 20},
+            }
+
+        adapter.openrouter.generate_chat = fake_generate_chat  # type: ignore[method-assign]
+
+        response_format = build_json_schema_response_format(MomentTaskContent, name="moments_content", require_all_properties=True)
+
+        try:
+            adapter.generate_structured_json(
+                task_name="moments_task_content",
+                system_prompt="system",
+                user_payload={"event": "test"},
+                response_format=response_format,
+                response_model=MomentTaskContent,
+                thinking="disabled",
+            )
+            self.assertEqual(captured["reasoning"], {"max_tokens": 0})
+
+            adapter.generate_structured_json(
+                task_name="moments_task_content",
+                system_prompt="system",
+                user_payload={"event": "test"},
+                response_format=response_format,
+                response_model=MomentTaskContent,
+                thinking="enabled",
+            )
+            self.assertEqual(captured["reasoning"], {"effort": "high"})
+        finally:
+            for key, value in snapshot.items():
+                setattr(adapter.settings, key, value)
+
     def test_doubao_lite_chat_json_schema_disables_thinking_and_penalties(self) -> None:
         adapter = LLMAdapter()
         snapshot = {
@@ -449,7 +496,7 @@ class LLMAdapterToolFallbackTests(unittest.TestCase):
         }
         adapter.settings.openrouter_api_key = "openrouter-key"
         adapter.settings.chat_provider = "openrouter"
-        adapter.settings.openrouter_model = "deepseek/deepseek-v4-flash"
+        adapter.settings.openrouter_model = "openai/gpt-4o"
         adapter.settings.openrouter_top_p = 0.9
         adapter.settings.openrouter_frequency_penalty = 0.25
         adapter.settings.openrouter_presence_penalty = 0.35
@@ -478,7 +525,7 @@ class LLMAdapterToolFallbackTests(unittest.TestCase):
             for key, value in snapshot.items():
                 setattr(adapter.settings, key, value)
 
-        self.assertEqual(result.model, "deepseek/deepseek-v4-flash")
+        self.assertEqual(result.model, "openai/gpt-4o")
         self.assertEqual(captured["response_format"], response_format)
         self.assertEqual(captured["provider"], {"require_parameters": True})
         self.assertIsNone(captured["top_p"])
@@ -689,3 +736,84 @@ class LLMAdapterToolFallbackTests(unittest.TestCase):
         finally:
             for key, value in snapshot.items():
                 setattr(adapter.settings, key, value)
+
+    def test_openrouter_deepseek_pro_normalizes_reasoning_effort(self) -> None:
+        adapter = LLMAdapter()
+        snapshot = {
+            "openrouter_api_key": adapter.settings.openrouter_api_key,
+            "chat_provider": adapter.settings.chat_provider,
+            "openrouter_model": adapter.settings.openrouter_model,
+        }
+        adapter.settings.openrouter_api_key = "openrouter-key"
+        adapter.settings.chat_provider = "openrouter"
+        adapter.settings.openrouter_model = "deepseek/deepseek-v4-pro"
+        captured: dict[str, object] = {}
+
+        def fake_generate_chat(**kwargs):
+            captured.update(kwargs)
+            return {
+                "choices": [{"message": {"content": "你好！"}}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 20},
+            }
+
+        adapter.openrouter.generate_chat = fake_generate_chat  # type: ignore[method-assign]
+
+        try:
+            adapter.generate_reply(
+                system_prompt="system",
+                history=[],
+                user_message="hello",
+                npc_name="陈皮",
+                reasoning_effort="low",
+            )
+            self.assertEqual(captured["reasoning"], {"effort": "high"})
+
+            adapter.generate_reply(
+                system_prompt="system",
+                history=[],
+                user_message="hello",
+                npc_name="陈皮",
+                reasoning_effort="max",
+            )
+            self.assertEqual(captured["reasoning"], {"effort": "xhigh"})
+        finally:
+            for key, value in snapshot.items():
+                setattr(adapter.settings, key, value)
+
+    def test_openrouter_deepseek_allows_reasoning_under_native_schema(self) -> None:
+        adapter = LLMAdapter()
+        snapshot = {
+            "openrouter_api_key": adapter.settings.openrouter_api_key,
+            "chat_provider": adapter.settings.chat_provider,
+            "openrouter_model": adapter.settings.openrouter_model,
+        }
+        adapter.settings.openrouter_api_key = "openrouter-key"
+        adapter.settings.chat_provider = "openrouter"
+        adapter.settings.openrouter_model = "deepseek/deepseek-v4-pro"
+        captured: dict[str, object] = {}
+
+        def fake_generate_chat(**kwargs):
+            captured.update(kwargs)
+            return {
+                "choices": [{"message": {"content": '{"items":[]}'}}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 20},
+            }
+
+        adapter.openrouter.generate_chat = fake_generate_chat  # type: ignore[method-assign]
+
+        response_format = build_json_schema_response_format(SingleAgentTurnPlan, name="single_agent_turn_plan")
+
+        try:
+            adapter.generate_reply(
+                system_prompt="system",
+                history=[],
+                user_message="hello",
+                npc_name="陈皮",
+                response_format=response_format,
+                reasoning_effort="high",
+            )
+            self.assertEqual(captured["reasoning"], {"effort": "high"})
+        finally:
+            for key, value in snapshot.items():
+                setattr(adapter.settings, key, value)
+
